@@ -51,10 +51,13 @@ def profile_index(profiles):
     return frame.loc[frame.time.notna()].sort_values(['model', 'time'])
 
 
+MAX_COMPLETION_TOLERANCE_SECONDS = 600.
+
+
 def completion_matrix(cases, index, models, tolerance=60.):
     """Completion by clear-sky case and band, using the to-do queue's rule."""
-    if not np.isfinite(tolerance) or not 0 <= tolerance < 450:
-        raise ValueError('Completion tolerance must be finite and between 0 and 450 seconds (exclusive upper limit)')
+    if not np.isfinite(tolerance) or not 0 <= tolerance <= MAX_COMPLETION_TOLERANCE_SECONDS:
+        raise ValueError('Completion tolerance must be finite and between 0 and 600 seconds inclusive')
     clear = selected_cases(cases)
     targets = pd.to_datetime(clear.retrieval_time, utc=True, errors='raise')
     if targets.isna().any():
@@ -73,8 +76,8 @@ def completion_matrix(cases, index, models, tolerance=60.):
 
 
 def pending_retrievals(cases, index, bands, classification_manifest, retrieval_dir, tolerance=60., models=None):
-    if not np.isfinite(tolerance) or not 0 <= tolerance < 450:
-        raise ValueError('Completion tolerance must be finite and between 0 and 450 seconds (exclusive upper limit)')
+    if not np.isfinite(tolerance) or not 0 <= tolerance <= MAX_COMPLETION_TOLERANCE_SECONDS:
+        raise ValueError('Completion tolerance must be finite and between 0 and 600 seconds inclusive')
     clear = selected_cases(cases)
     rows = []
     targets = time_values(clear.retrieval_time)
@@ -177,7 +180,7 @@ def read_todo(path, retrieval_dir):
         if rounded != pd.to_datetime(row.retrieval_time, utc=True):
             raise ValueError('Queued target does not match SINGLE_TROPoe quarter-hour rounding: '+row.case_id)
     tolerances = pd.to_numeric(jobs.tolerance_seconds)
-    if not np.isfinite(tolerances).all() or (tolerances < 0).any() or (tolerances >= 450).any():
+    if not np.isfinite(tolerances).all() or (tolerances < 0).any() or (tolerances > MAX_COMPLETION_TOLERANCE_SECONDS).any():
         raise ValueError('Invalid queued completion tolerance')
     return jobs
 

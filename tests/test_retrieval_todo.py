@@ -58,6 +58,28 @@ class TodoTests(unittest.TestCase):
         self.assertEqual((table['Completed retrievals'].tolist(),all_complete,none_complete),([1],1,1))
         _,all_complete,none_complete=completion_summary(grid)
         self.assertEqual((all_complete,none_complete),(0,1))
+    def test_ten_minute_tolerance_applies_to_catalog_and_live_queue(self):
+        from config import RETRIEVAL_TODO_TOLERANCE_SECONDS
+        tolerance = RETRIEVAL_TODO_TOLERANCE_SECONDS
+        self.assertEqual(tolerance, 600.)
+        models = ['Ch2_B6']
+        target = self.classified.loc[self.classified.category.eq('clear_sky'), 'retrieval_time']
+        for stamp, expected in [('2025-01-01T12:24:59', True),
+                                ('2025-01-01T12:05:00', True),
+                                ('2025-01-01T12:25:01', False)]:
+            with self.subTest(stamp=stamp):
+                # Start with a queued job, then let the live checker find the output.
+                plan = pending_retrievals(self.classified, profile_index([]), [6],
+                                          self.selection, self.outputs, tolerance, models=models)
+                save_todo(self.queue, plan)
+                self.output(time=stamp)
+                _, profiles = scan(self.outputs, target_times=target, tolerance_seconds=tolerance)
+                index = profile_index(profiles)
+                self.assertEqual(bool(completion_matrix(self.classified, index, models, tolerance).loc['clear', 'Ch2_B6']), expected)
+                self.assertEqual(pending_retrievals(self.classified, index, [6], self.selection,
+                                                    self.outputs, tolerance, models=models).empty, expected)
+                self.assertEqual(pending_todo(self.queue, self.outputs).empty, expected)
+
     def test_scanner_skips_profile_variables_outside_clear_times(self):
         self.output()
         # Outside the clear cohort: valid timestamp but no T/q variables at all.
