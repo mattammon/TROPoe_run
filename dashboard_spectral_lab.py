@@ -539,6 +539,7 @@ def render_cohort(frame,inventory,models,chart,bottom,top,bin_width,source):
     spectra = spectra.merge(valid,on=['case_id','model','variable'],how='inner')
     if metrics.empty:
         st.info('No cases pass damping/QC selections.');return
+    render_cross_band_interval(jobs,valid,frame,bands,sig,bottom,top,chart)
     metric = st.selectbox('Compare diagnostic',['layer_dfs','prior_sensitivity','sigma_ratio','departure_prior_sigma','gamma']+[f for f in ['saved_rmse','prior_rmse','saved_rmse_improvement','proposed_mse_improvement'] if f in metrics],key='spectral_cohort_metric',
         format_func=lambda x:dict(layer_dfs='Layer DFS (trace contribution)',prior_sensitivity='Mean covariance-scaled prior sensitivity',sigma_ratio='Mean reported σ / prior σ',departure_prior_sigma='RMS proposed departure / prior σ',gamma='Gamma (damping / prior weight)').get(x,x.replace('_',' ')))
     grouping = st.selectbox('Stratify by',['Season','Day/night','Time of day (UTC)','PWV bin'],key='spectral_cohort_group')
@@ -754,3 +755,72 @@ def render_height_dfs(pairs,valid,model,variable,width,chart):
         st.dataframe(summary,hide_index=True)
         table_download(summary,'spectral_height_dfs_summary')
         table_download(selected,'spectral_height_dfs_cases')
+
+
+def render_cross_band_interval(jobs,valid,frame,bands,signature,bottom,top,chart):
+    with st.expander('Compare the same spectral interval across bands',expanded=False):
+        chosen=st.multiselect('Bands to compare',bands,default=bands[:2],key='spectral_cross_bands')
+        c1,c2,c3=st.columns(3)
+        low=c1.number_input('Interval minimum (cm⁻¹)',value=2050.,key='spectral_cross_low')
+        high=c2.number_input('Interval maximum (cm⁻¹)',value=2100.,key='spectral_cross_high')
+        variable=c3.selectbox('Interval variable',['T','q'],key='spectral_cross_var')
+        if len(chosen)<2 or high<=low:
+            st.info('Select at least two cohort bands and a valid interval. Add bands in Cohort bands above if needed.');return
+        work=jobs.merge(valid.loc[valid.variable.eq(variable),['case_id','model']],on=['case_id','model'],how='inner',validate='one_to_one')
+        work=work.loc[work.model.isin(chosen)]
+        key=(debug.ANALYSIS_VERSION,tuple(chosen),tuple(zip(work.case_id,work.model)),signature,variable,bottom,top,low,high)
+        if st.button('Compute interval comparison',key='spectral_cross_compute'):
+            progress=st.progress(0.,text='Reading interval diagnostics…')
+            result=debug.compare_interval(work.to_dict('records'),variable,bottom,top,low,high,
+                lambda i,n:progress.progress(i/n,text=f'Analyzing interval {i}/{n}'))
+            st.session_state.spectral_cross_result=(key,result)
+            progress.empty()
+        saved=st.session_state.get('spectral_cross_result')
+        if saved is None or saved[0]!=key:
+            st.info('Compute this comparison after computing the cohort. Exact observed wavenumbers are used, independent of spectral bin width.');return
+        layers,profiles,errors=saved[1]
+        if not errors.empty:
+            st.write('Unavailable intervals / attempts');st.dataframe(errors,hide_index=True)
+        if layers.empty:return
+        paired=st.checkbox('Use only cases available in every selected band',value=True,key='spectral_cross_paired')
+        if paired:layers,profiles=debug.shared_interval_cases(layers,profiles,chosen)
+        if layers.empty:
+            st.info('No cases with this interval in every selected band. Missing spectral coverage is not treated as zero influence.');return
+        names=dict(zip(frame.case_id,frame.Case)); layers=layers.copy();layers['Case']=layers.case_id.map(names)
+        metric=st.selectbox('Interval influence metric',['dfs','signed_contribution','absolute_contribution','absolute_share'],
+            key='spectral_cross_metric',format_func=lambda x:{'dfs':'DFS contribution','signed_contribution':'Signed departure from prior',
+            'absolute_contribution':'Sum of absolute element contributions','absolute_share':'Share of absolute contributions'}[x])
+        unit='DFS' if metric=='dfs' else 'Fraction' if metric=='absolute_share' else '°C' if variable=='T' else 'g/kg'
+        baseline=st.selectbox('Reference band for differences',chosen,key='spectral_cross_reference')
+        st.caption(f'{layers.case_id.nunique()} cases · {low:g}–{high:g} cm⁻¹ · {bottom:g}–{top:g} km AGL. '+
+                   ('Identical case sample across bands.' if paired else 'Available cases per band; samples may differ.'))
+        fig=px.box(layers,x='model',y=metric,color='model',points='all',hover_name='Case',
+            hover_data=['elements','gamma','iteration'],category_orders={'model':chosen})
+        fig.update_layout(template='plotly_white',title='Selected-layer interval influence',yaxis_title=unit,showlegend=False)
+        chart(fig,'spectral_cross_layer')
+        summary=layers.groupby('model').agg(cases=('case_id','nunique'),mean=(metric,'mean'),std=(metric,'std'),
+            min_elements=('elements','min'),max_elements=('elements','max'),min_levels=('native_levels','min'),max_levels=('native_levels','max'))
+        st.dataframe(summary)
+        profile_summary=profiles.groupby(['model','height_km']).agg(mean=(metric,'mean'),std=(metric,'std'),cases=('case_id','nunique')).reset_index()
+        fig=px.line(profile_summary,x='mean',y='height_km',color='model',markers=True,hover_data=['std','cases'])
+        fig.update_layout(template='plotly_white',title='Mean interval influence by native height',xaxis_title=unit,yaxis_title='Height (km AGL)')
+        chart(fig,'spectral_cross_profiles')
+        base=layers.loc[layers.model.eq(baseline),['case_id',metric]].rename(columns={metric:'reference'})
+        delta=layers.merge(base,on='case_id',validate='many_to_one');delta['difference']=delta[metric]-delta.reference
+        delta=delta.loc[delta.model.ne(baseline)]
+        if not delta.empty:
+            fig=px.box(delta,x='model',y='difference',color='model',points='all',hover_name='Case')
+            fig.add_hline(y=0,line_dash='dash')
+            fig.update_layout(template='plotly_white',title='Paired case differences relative to '+baseline,yaxis_title=unit,showlegend=False)
+            chart(fig,'spectral_cross_differences')
+            st.dataframe(delta.groupby('model').agg(paired_cases=('case_id','nunique'),mean_difference=('difference','mean'),std_difference=('difference','std')))
+        st.caption('Layer DFS sums over native levels; signed/absolute layer contributions use the native-level mean feature. '
+                   'Absolute magnitude sums |individual element contributions| before summing the interval; signed terms may cancel. '
+                   'Shares divide by all observations, including auxiliary inputs, within each retrieval. '
+                   'Height profiles use exact native heights without interpolation; hover counts can vary across grids. '
+                   'Standard deviations use n−1. Different sampling or channel masking can change the number of included elements—check the coverage columns.')
+        st.caption('Contributions explain the proposal at the final-state-matched iteration. DFS partitions diag(GK); neither is a causal '
+                   'measure of the benefit of adding/removing this range. Gains change when other spectral intervals, priors, uncertainties or damping change. '
+                   'Use paired reruns to isolate spectral-coverage effects; these diagnostics compare the existing retrieval configurations.')
+        table_download(layers,'spectral_cross_band_layers');table_download(profiles,'spectral_cross_band_profiles')
+        if not delta.empty:table_download(delta,'spectral_cross_band_differences')

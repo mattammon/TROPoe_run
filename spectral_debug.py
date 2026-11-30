@@ -554,3 +554,54 @@ def summarize_height_dfs(frame):
         raise ValueError('Duplicate case in spectral DFS cell')
     return frame.groupby(keys,dropna=False).agg(mean_dfs=('dfs','mean'),
         std_dfs=('dfs','std'),cases=('case_id','nunique')).reset_index()
+
+
+def interval_influence(a, variable, bottom, top, low, high):
+    """Exact observed-IR interval, independent of display bin width."""
+    if not np.isfinite([low,high]).all() or low>=high:
+        raise ValueError('Interval maximum must exceed minimum')
+    w=feature_weights(a['meta']['z'],len(a['proposed']),variable,bottom,top)
+    wn=a['meta']['obs_dimension']
+    obs=np.flatnonzero((a['meta']['obs_flag']==1)&(wn>=low)&(wn<=high))
+    if not len(obs):raise ValueError('No observed infrared elements in the requested interval')
+    ids=np.flatnonzero(w); n=len(a['meta']['z'])
+    c=a['contributions']; element_feature=w@c
+    denominator=np.abs(element_feature).sum()
+    layer=dict(signed_contribution=float(element_feature[obs].sum()),
+        absolute_contribution=float(np.abs(element_feature[obs]).sum()),
+        absolute_share=float(np.abs(element_feature[obs]).sum()/denominator) if denominator>0 else np.nan,
+        dfs=float((a['G'][np.ix_(ids,obs)]*a['K'][np.ix_(obs,ids)].T).sum()),
+        elements=len(obs),minimum_wavenumber=float(wn[obs].min()),maximum_wavenumber=float(wn[obs].max()),
+        native_levels=len(ids),gamma=a['gamma'],prior_id=a['prior_id'])
+    profiles=[]
+    for j in ids:
+        denom=np.abs(c[j]).sum()
+        profiles.append(dict(height_km=float(a['meta']['z'][j if variable=='T' else j-n]),
+            signed_contribution=float(c[j,obs].sum()),absolute_contribution=float(np.abs(c[j,obs]).sum()),
+            absolute_share=float(np.abs(c[j,obs]).sum()/denom) if denom>0 else np.nan,
+            dfs=float((a['G'][j,obs]*a['K'][obs,j]).sum())))
+    return layer,profiles
+
+
+def compare_interval(jobs, variable, bottom, top, low, high, progress=None):
+    layers,profiles,errors=[],[],[]
+    for number,row in enumerate(jobs,1):
+        if progress:progress(number,len(jobs))
+        common={key:row[key] for key in ('case_id','model','attempt')}
+        try:
+            path,record=companion_in_attempt(row['attempt'],row['retrieval_time'])
+            meta=read_companion(signature(path),record)
+            step,_=select_final_step(row['work'],meta)
+            a=analyze(read_iteration(iteration_signature(row['work'],step)),meta)
+            layer,profile=interval_influence(a,variable,bottom,top,low,high)
+            common.update(iteration=step,variable=variable)
+            layers.append(dict(common,**layer))
+            profiles.extend(dict(common,**p) for p in profile)
+        except Exception as exc:errors.append(dict(common,error=str(exc)))
+    return pd.DataFrame(layers),pd.DataFrame(profiles),pd.DataFrame(errors)
+
+
+def shared_interval_cases(layers, profiles, models):
+    """Keep identical case IDs across every requested band, never zero-fill missing bands."""
+    shared=set.intersection(*(set(layers.loc[layers.model.eq(m),'case_id']) for m in models)) if models else set()
+    return layers.loc[layers.case_id.isin(shared)].copy(),profiles.loc[profiles.case_id.isin(shared)].copy()
