@@ -8,6 +8,7 @@ import numpy as np
 import pandas as pd
 
 from catalog_retrievals import scan, NAME, time_values, time_bounds
+from datetime_compat import utc_times
 from dashboard_classification import atomic_text, read_selection_manifest
 from spectralBands import ch2_bands
 from case_collections import selected_cases
@@ -46,7 +47,7 @@ def profile_index(profiles):
     frame = pd.DataFrame(profiles)
     if frame.empty:
         return pd.DataFrame(columns=['file', 'time', 'status', 'model'])
-    frame['time'] = pd.to_datetime(frame.time, format='ISO8601', utc=True, errors='coerce')
+    frame['time'] = utc_times(frame.time, errors='coerce')
     frame['model'] = ['Ch1' if int(c) == 1 else 'Ch2_B'+str(int(b)) for c, b in zip(frame.channel, frame.band)]
     return frame.loc[frame.time.notna()].sort_values(['model', 'time'])
 
@@ -63,7 +64,7 @@ def completion_matrix(cases, index, models, tolerance=60.):
     result = pd.DataFrame(False, index=pd.Index(clear.case_id, name='case_id'), columns=models)
     for model in models:
         subset = index.loc[(index.model == model) & (index.status == 'usable')]
-        times = pd.to_datetime(subset.time, format='ISO8601', utc=True, errors='coerce').dropna()
+        times = utc_times(subset.time, errors='coerce').dropna()
         if times.empty or not len(values):
             continue
         completed = np.sort(time_values(times))

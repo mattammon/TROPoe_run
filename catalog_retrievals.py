@@ -14,6 +14,7 @@ import pandas as pd
 import xarray as xr
 
 from cloud_screening import dataset_times
+from datetime_compat import utc_nanoseconds
 
 LOG = logging.getLogger(__name__)
 NAME = re.compile(r'^tropoeOutput_Ch(?P<channel>[12])(?:_B(?P<band>\d+))?\.')
@@ -24,10 +25,7 @@ CASE_FIELDS = ['case_id', 'sounding_time', 'retrieval_time', 'channel', 'band', 
 
 def time_values(values):
     """UTC nanoseconds explicitly: pandas may preserve us/ms input resolution."""
-    times = pd.DatetimeIndex(pd.to_datetime(values, format='ISO8601', utc=True, errors='raise'))
-    if times.isna().any():
-        raise ValueError('Invalid retrieval timestamp')
-    return times.as_unit('ns').asi8
+    return utc_nanoseconds(values)
 
 
 def time_bounds(target_ns, sorted_profile_ns, tolerance):

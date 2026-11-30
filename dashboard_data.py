@@ -7,6 +7,7 @@ import pandas as pd
 import xarray as xr
 
 from cloud_screening import dataset_times
+from datetime_compat import utc_times, utc_nanoseconds
 from information_content import height_km, read_information, remap_dfs, native_edges
 
 LOG = logging.getLogger(__name__)
@@ -123,7 +124,7 @@ def read_index(root, catalog='', target_times=None, tolerance_seconds=60.):
     if df.empty:
         return pd.DataFrame(columns=['file', 'model', 'profile_index', 'time', 'status']), errors
     # Catalog ISO timestamps may mix whole seconds and fractional seconds.
-    df['time'] = pd.to_datetime(df.time, format='ISO8601', utc=True, errors='coerce')
+    df['time'] = utc_times(df.time, errors='coerce')
     df['model'] = [model_name(c, b) for c, b in zip(df.channel, df.band)]
     df = df.loc[df.status.isin(['usable', 'partial']) & df.time.notna()].copy()
     return df.sort_values(['model', 'time', 'file', 'profile_index']), errors
@@ -134,7 +135,7 @@ def match_cases(cases, index, models, tolerance):
     for model in models:
         subset = index.loc[index.model == model].reset_index(drop=True)
         # pandas 3 may preserve microsecond resolution; Timestamp.value is ns.
-        times = subset.time.dt.as_unit('ns').astype('int64').to_numpy() if len(subset) else np.array([], dtype=np.int64)
+        times = utc_nanoseconds(subset.time) if len(subset) else np.array([], dtype=np.int64)
         for case in cases.itertuples():
             lo = np.searchsorted(times, case.retrieval_time.value-int(tolerance*1e9), side='left')
             hi = np.searchsorted(times, case.retrieval_time.value+int(tolerance*1e9), side='right')
