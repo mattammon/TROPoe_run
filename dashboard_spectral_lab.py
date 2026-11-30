@@ -496,16 +496,17 @@ def render_cohort(frame,inventory,models,chart,bottom,top,bin_width,source):
             path = data.sounding_path(row['sounding_file'],Path(source['master']).parent,source.get('sonde_root',''))
             return data.load_sounding(data.signature(path))
         profile_rows=[]
+        dfs_rows=[]
         result = debug.summarize_cohort(jobs.to_dict('records'),bottom,top,bin_width,report,sounding_loader,
-                                       profile_rows,height_grid)
-        result = (*result,pd.DataFrame(profile_rows))
+                                       profile_rows,height_grid,dfs_rows)
+        result = (*result,pd.DataFrame(profile_rows),pd.DataFrame(dfs_rows))
         st.session_state.spectral_cohort_result = (key,result)
         progress.empty()
     saved = st.session_state.get('spectral_cohort_result')
     if saved is None or saved[0] != key:
         st.info('Press Compute / refresh cohort diagnostics for the current selection. Matrix files are read only on request; changed files or settings invalidate previous results.')
         return
-    metrics,spectra,issues,profile_pairs = saved[1]
+    metrics,spectra,issues,profile_pairs,dfs_pairs = saved[1]
     if not metrics.empty:
         accepted = metrics.drop_duplicates(['case_id','model'])
         sentinel_cases = int(accepted.zero_influence_sentinel_rows.gt(0).sum())
@@ -581,6 +582,7 @@ def render_cohort(frame,inventory,models,chart,bottom,top,bin_width,source):
             f'{choice} {v} · case-weighted mean '+smetric,smetric,chart,'spectral_cohort_spectra',
             smetric!='absolute_share',count.to_numpy(),grouping)
         st.caption('Bins use exact included observations, without interpolation across spectral gaps. Auxiliary groups remain separate. Hover for contributing case counts; absent bins are missing, not zero. Absolute shares are normalized within each case before averaging and measure contributions to the selected layer mean, not information fractions.')
+    render_height_dfs(dfs_pairs,valid,choice,v,bin_width,chart)
     render_profile_correlations(profile_pairs,valid,choice,v,bin_width,chart)
     render_cohort_accuracy(metrics,spectra,choice,v,grouping,chart)
     table_download(spectra,'spectral_cohort_spectral_metrics')
@@ -704,3 +706,51 @@ def render_spectral_lab(cases,index,models,source,config,tolerance,chart):
         spectral_bin_width=width,perturbation_amplitude=amplitude,gamma=a['gamma'],prior_id=a['prior_id'],solver=meta['version'])
     st.download_button('Download analysis settings',json.dumps(settings,indent=2),
         'spectral_lab_settings.json','application/json',key='spectral_settings')
+
+
+
+def render_height_dfs(pairs,valid,model,variable,width,chart):
+    st.subheader('Spectral DFS by height · across-case mean and variability')
+    if pairs.empty:
+        st.info('No spectral DFS profiles available. Recompute cohort diagnostics.');return
+    selected=pairs.merge(valid,on=['case_id','model','variable'],how='inner',validate='many_to_one')
+    selected=selected.loc[selected.model.eq(model)&selected.variable.eq(variable)]
+    if selected.empty:
+        st.info('No cases pass the current selections.');return
+    summary=debug.summarize_height_dfs(selected)
+    ir=summary.loc[summary.bin_start.notna()]
+    if ir.empty:
+        st.info('No infrared observations in these profiles.');return
+    fig=make_subplots(rows=1,cols=2,shared_yaxes=True,horizontal_spacing=.20,
+                      subplot_titles=('Mean DFS contribution','Standard deviation across cases'))
+    starts=ir.groupby('spectral_group').bin_start.first().to_dict()
+    for col,field in enumerate(['mean_dfs','std_dfs'],1):
+        pivot=ir.pivot(index='height_km',columns='spectral_group',values=field)
+        count=ir.pivot(index='height_km',columns='spectral_group',values='cases').reindex(index=pivot.index,columns=pivot.columns)
+        x,z,limits=debug.channel_grid(pivot.to_numpy(),pivot.columns,starts,model,width)
+        _,counts,_=debug.channel_grid(count.to_numpy(),pivot.columns,starts,model,width)
+        finite=z[np.isfinite(z)]
+        limit=max(float(np.max(np.abs(finite))) if finite.size else 1.,1e-12)
+        fig.add_trace(go.Heatmap(x=x,y=pivot.index,z=z,customdata=counts,hoverongaps=False,
+            colorscale='RdBu_r' if col==1 else 'Viridis',zmin=-limit if col==1 else 0,zmax=limit,
+            colorbar=dict(title='DFS',x=.41 if col==1 else 1.02,len=.85,thickness=14),
+            hovertemplate='Height %{y:.3f} km<br>%{x:.1f} cm⁻¹<br>DFS %{z:.5g}<br>Cases %{customdata}<extra></extra>'),row=1,col=col)
+        fig.update_xaxes(range=limits,title_text='Wavenumber (cm⁻¹)',row=1,col=col)
+    fig.update_yaxes(title_text='Height (km AGL)',row=1,col=1)
+    fig.update_layout(template='plotly_white',plot_bgcolor='#d6d6d6',height=600,
+                      title=f'{model} {variable} · spectral DFS contribution',margin=dict(r=95,t=100,b=75))
+    chart(fig,'spectral_height_dfs')
+    st.latex(r'D_{jg}=\sum_{i\in g}G_{ji}K_{ij},\qquad \sum_g D_{jg}=A_{jj}')
+    st.caption('Exact partition of the averaging-kernel diagonal at the saved-final-state-matched iteration. '
+               'Spectral elements are summed within the chosen wavenumber bins; auxiliary observations are exported separately. '
+               'This is attributed DFS, not the change from rerunning without that interval; signed values are retained. '
+               'Means weight cases equally. Standard deviation uses n−1 and is undefined for a single case. '
+               'Grey means unused or unavailable, not zero. Hover for sample counts.')
+    st.caption('Heights are native retrieval levels: no vertical interpolation or smoothing of DFS. '
+               'Different grids contribute only at exactly matching heights, so counts can vary. '
+               'Values are DFS per native level and spectral bin, not DFS per km. No radiosonde is required. '
+               'The same collection/metadata and gamma/QC selections apply.')
+    with st.expander('Spectral DFS values and case counts'):
+        st.dataframe(summary,hide_index=True)
+        table_download(summary,'spectral_height_dfs_summary')
+        table_download(selected,'spectral_height_dfs_cases')

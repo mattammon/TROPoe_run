@@ -15,7 +15,7 @@ from scipy.linalg import eigh, pinvh
 
 CONSTANTS = ('Y', 'Xa', 'Sa', 'SaInv', 'SmInv')
 # Include in dashboard cache keys whenever diagnostic interpretation changes.
-ANALYSIS_VERSION = 'final-state-height-correlation-v4'
+ANALYSIS_VERSION = 'spectral-height-dfs-v5'
 REQUIRED = CONSTANTS + ('Xn', 'Xnp1', 'Kij', 'Gain', 'B', 'Sop', 'Akern')
 FLAGS = {1: 'Infrared', 2: 'Microwave', 3: 'External T profile',
          4: 'External q profile', 5: 'Surface T', 6: 'Surface q',
@@ -267,7 +267,7 @@ def cohort_signatures(attempts):
     return tuple(result)
 
 
-def summarize_cohort(jobs, bottom, top, bin_width, progress=None, sounding_loader=None, profile_rows=None, height_grid=None):
+def summarize_cohort(jobs, bottom, top, bin_width, progress=None, sounding_loader=None, profile_rows=None, height_grid=None, dfs_rows=None):
     """One final-matched iteration per case/band; invalid attempts are exclusions."""
     metrics, spectra, issues = [], [], []
     for number, row in enumerate(jobs, 1):
@@ -293,6 +293,9 @@ def summarize_cohort(jobs, bottom, top, bin_width, progress=None, sounding_loade
             for variable in ('T','q'):
                 w = feature_weights(meta['z'], len(a['proposed']),variable,bottom,top)
                 table = observation_table(a,w,bin_width)
+                if dfs_rows is not None:
+                    dfs_rows.extend(dict(common,variable=variable,**p) for p in
+                        spectral_height_dfs(a,table,variable,bottom,top))
                 ids = np.flatnonzero(w)
                 labels, _, dfs = grouped_contributions(a,table,ids)
                 grouped = table.groupby('group', sort=False).agg(
@@ -528,3 +531,26 @@ def profile_correlations(pairs, minimum_cases=3, magnitude=False):
             r=float(np.clip(np.corrcoef(x,y)[0,1],-1.,1.))
         rows.append(dict(zip(keys,key),pearson_r=r,cases=len(x)))
     return pd.DataFrame(rows)
+
+
+def spectral_height_dfs(a, table, variable, bottom, top):
+    """Exact signed partition of diag(GK) at native levels; no sonde required."""
+    z=a['meta']['z']; n=len(z)
+    rows=[]
+    levels=np.flatnonzero((z>=bottom)&(z<=top))
+    ids=levels+(0 if variable=='T' else n)
+    for group, observations in table.groupby('group',sort=False):
+        obs=observations.obs_index.to_numpy(int)
+        values=(a['G'][np.ix_(ids,obs)]*a['K'][np.ix_(obs,ids)].T).sum(axis=1)
+        start=float(observations.bin_start.iloc[0])
+        for level,value in zip(levels,values):
+            rows.append(dict(height_km=float(z[level]),spectral_group=group,bin_start=start,dfs=float(value)))
+    return rows
+
+
+def summarize_height_dfs(frame):
+    keys=['model','variable','height_km','spectral_group','bin_start']
+    if frame.duplicated(['case_id']+keys).any():
+        raise ValueError('Duplicate case in spectral DFS cell')
+    return frame.groupby(keys,dropna=False).agg(mean_dfs=('dfs','mean'),
+        std_dfs=('dfs','std'),cases=('case_id','nunique')).reset_index()
