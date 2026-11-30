@@ -52,6 +52,8 @@ RETRIEVAL_DIR = f'{DATA_DIR}/tropoe/{SITE}'
 # One inventory across all groups, including existing group subdirectories.
 UNIVERSAL_RETRIEVAL_DIR = RETRIEVAL_DIR
 SHARED_RETRIEVAL_OUTPUT_DIR = f'{UNIVERSAL_RETRIEVAL_DIR}/shared'
+# Daily time series are deliberately outside the sounding-case catalog tree.
+TIMESERIES_RETRIEVAL_DIR = f'{DATA_DIR}/tropoe_timeseries/{SITE}'
 MASTER_DATA_FOLDER = 'ALL'
 SAT_IMAGERY_DIR = f'{DATA_DIR}/satellite/{SITE}'
 # Dashboard imports legacy CLOUD_SCREEN_MANIFEST if this is None.

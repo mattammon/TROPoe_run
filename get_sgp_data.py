@@ -389,10 +389,14 @@ class RetrievalInputPreparer:
         self.downloader = SGP_DATA('20000101', '20000101', directories=directories, client=client)
         self.checked = set()
 
-    def ensure(self, date, channel):
-        from utils import rounded_retrieval_time
-        target = pd.Timestamp(rounded_retrieval_time(date))
-        padding = float(getattr(config, 'RETRIEVAL_INPUT_PADDING_MINUTES', 15.))
+    def ensure(self, date, channel, *, exact_time=False, padding_minutes=None):
+        if exact_time:
+            target = pd.to_datetime(str(date), format='%Y%m%d%H%M')
+        else:
+            from utils import rounded_retrieval_time
+            target = pd.Timestamp(rounded_retrieval_time(date))
+        padding = float(getattr(config, 'RETRIEVAL_INPUT_PADDING_MINUTES', 15.)
+                        if padding_minutes is None else padding_minutes)
         if not math.isfinite(padding) or padding < 0:
             raise ValueError('RETRIEVAL_INPUT_PADDING_MINUTES must be finite and nonnegative')
         days = pd.date_range((target-pd.Timedelta(minutes=padding)).normalize(),
