@@ -11,6 +11,7 @@ import streamlit as st
 
 import dashboard_data as data
 import spectral_debug as debug
+from spectral_plot_axes import compact_spectrum
 
 
 @st.cache_data(show_spinner=False, ttl=60, max_entries=4)
@@ -60,6 +61,7 @@ def spectral_map(values, labels, y, bin_starts, model, width, title, unit,
     x, matrix, limits = debug.channel_grid(values,labels,bin_starts,model,width)
     plot, controls = st.columns([5,1])
     with controls:
+        show_unused = st.checkbox('Show unused ranges',value=True,key=key+'_unused')
         st.caption('Reference optical thickness')
         h2o = st.checkbox('H₂O',key=key+'_h2o')
         co2 = st.checkbox('CO₂',key=key+'_co2')
@@ -89,7 +91,10 @@ def spectral_map(values, labels, y, bin_starts, model, width, title, unit,
             fig.update_layout(legend=dict(orientation='h',y=1.12))
         except (OSError,ValueError,KeyError) as exc:
             st.warning('Reference optical thickness unavailable: '+str(exc))
+    if not show_unused:
+        compact_spectrum(fig,[(start,start+width) for start in bin_starts.values() if np.isfinite(start)])
     with plot: chart(fig,key)
+    if not show_unused:st.caption('Unused spectral intervals omitted; dotted lines mark joins. Wavenumber labels and hover values retain their physical values.')
     st.caption('Grey = no included IR observations / no available values in that bin; zero is a valid colored value. '
                'Auxiliary observations remain in tables, not on the wavenumber axis. Bins can contain partially sampled intervals.')
     if h2o or co2:
@@ -273,6 +278,10 @@ def render_attribution(a, w, table, chart, bottom, top, variable, sounding, mode
     fig.update_layout(template='plotly_white',height=650,showlegend=False)
     fig.update_yaxes(title_text=unit,row=1,col=1);fig.update_yaxes(title_text='Residual / σ',row=2,col=1)
     fig.update_xaxes(title_text='Wavenumber (cm⁻¹)',row=2,col=1)
+    if not st.checkbox('Show unused ranges',value=True,key='spectral_elements_unused') and len(ir)>1:
+        coords=np.sort(ir.coordinate.unique())
+        half=float(np.median(np.diff(coords)))/2
+        compact_spectrum(fig,[(x-half,x+half) for x in coords],axes=('x','x2'))
     chart(fig,'spectral_element_contributions')
     st.caption('Only obs_flag=1 is plotted on a wavenumber axis. Surface T/q and other auxiliary observations remain separate in the table and all matrix calculations. Residual/σ is not a fully whitened residual when observations are correlated.')
     table_download(table,'spectral_element_attribution')
@@ -578,7 +587,7 @@ def render_cohort(frame,inventory,models,chart,bottom,top,bin_width,source):
         grouped = sf.groupby([grouping,'spectral_group'],dropna=False).agg(value=(smetric,'mean'),cases=('case_id','nunique')).reset_index()
         pivot = grouped.pivot(index=grouping,columns='spectral_group',values='value')
         count = grouped.pivot(index=grouping,columns='spectral_group',values='cases').reindex(index=pivot.index,columns=pivot.columns)
-        starts = sf.groupby('spectral_group').bin_start.first().to_dict()
+        starts = spectra.loc[spectra.model.eq(choice)&spectra.variable.eq(v)].groupby('spectral_group').bin_start.first().to_dict()
         spectral_map(pivot.to_numpy(),pivot.columns,pivot.index,starts,choice,bin_width,
             f'{choice} {v} · case-weighted mean '+smetric,smetric,chart,'spectral_cohort_spectra',
             smetric!='absolute_share',count.to_numpy(),grouping)
@@ -740,6 +749,10 @@ def render_height_dfs(pairs,valid,model,variable,width,chart):
     fig.update_yaxes(title_text='Height (km AGL)',row=1,col=1)
     fig.update_layout(template='plotly_white',plot_bgcolor='#d6d6d6',height=600,
                       title=f'{model} {variable} · spectral DFS contribution',margin=dict(r=95,t=100,b=75))
+    show_unused=st.checkbox('Show unused ranges',value=True,key='spectral_height_dfs_unused')
+    if not show_unused:
+        compact_spectrum(fig,[(start,start+width) for start in starts.values() if np.isfinite(start)],axes=('x','x2'))
+        st.caption('Unused intervals omitted from both panels; dotted lines mark joins. Undefined values within included ranges remain blank.')
     chart(fig,'spectral_height_dfs')
     st.latex(r'D_{jg}=\sum_{i\in g}G_{ji}K_{ij},\qquad \sum_g D_{jg}=A_{jj}')
     st.caption('Exact partition of the averaging-kernel diagonal at the saved-final-state-matched iteration. '

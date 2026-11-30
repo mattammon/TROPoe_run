@@ -5,6 +5,7 @@ import pandas as pd
 import plotly.graph_objects as go
 import streamlit as st
 import spectralBands
+from spectral_plot_axes import compact_spectrum
 
 GASES = {'h2o':'H₂O', 'co2':'CO₂', 'n2o':'N₂O', 'co':'CO', 'ch4':'CH₄', 'o3':'O₃'}
 COLORS = ['#0072B2','#E69F00','#009E73','#CC79A7','#D55E00','#562a9d']
@@ -63,12 +64,16 @@ def render_spectral_coverage(group_models, active_models):
         channels=[c for c in ('Ch1','Ch2') if any(m.startswith(c) for m in models)]
         channel=st.radio('Channel',channels,horizontal=True,key='coverage_channel')
         selected=[m for m in models if m.startswith(channel)]
+        show_unused=st.checkbox('Show unused ranges',value=True,key='coverage_unused')
         cols=st.columns(len(GASES)); gases=[]
         for col,(gas,label) in zip(cols,GASES.items()):
             if col.checkbox(label,value=gas in ('h2o','co2'),key='coverage_gas_'+gas):gases.append(gas)
         try:
             ref=pd.read_csv(Path(__file__).parent/'reference_data'/'coverage_optical_depth.csv')
             fig=coverage_figure(selected,channel,ref,gases)
+            if not show_unused:
+                compact_spectrum(fig,[span for model in selected for span in intervals(model)],wavelength_axis='x2')
+                st.caption('Ranges unused by every displayed band are omitted. Dotted lines separate disjoint intervals; optical-depth lines do not connect across removed gaps.')
             st.plotly_chart(fig,width='stretch',key='coverage_plot',
                 config={'toImageButtonOptions':{'format':'png','filename':'spectral_coverage','scale':2}})
             st.download_button('Download interactive figure',fig.to_html(include_plotlyjs=True),
