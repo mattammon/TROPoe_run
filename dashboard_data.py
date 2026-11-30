@@ -33,7 +33,7 @@ def case_label(timestamp):
 
 def case_metadata(cases):
     result = cases.copy()
-    times = pd.to_datetime(result.sounding_time, utc=True)
+    times = utc_times(result.sounding_time)
     result['Case'] = times.map(case_label)
     result['Season'] = times.dt.month.map(lambda m: GROUP_ORDERS['Season'][(m % 12)//3])
     result['Month'] = times.dt.month.map(lambda m: GROUP_ORDERS['Month'][m-1])
@@ -70,7 +70,7 @@ def read_manifest(path):
         raise ValueError('Manifest must contain unique, nonempty case IDs')
     df['case_id'] = df.case_id.astype(str)
     for key in ('retrieval_time', 'sounding_time'):
-        df[key] = pd.to_datetime(df.get(key, df.retrieval_time), utc=True, errors='coerce')
+        df[key] = utc_times(df.get(key, df.retrieval_time), errors='coerce')
     if df.retrieval_time.isna().any() or df.sounding_time.isna().any():
         raise ValueError('Manifest contains invalid case times')
     for key in ('category', 'asi_state', 'radiance_state'):
@@ -178,7 +178,7 @@ def _convert(da, kind):
 def load_retrieval(file_signature, record, expected_time, source='auto', no_model=False, load_ak=False):
     path = file_signature[0]
     with xr.open_dataset(path) as ds:
-        times = pd.to_datetime(dataset_times(ds), utc=True)
+        times = utc_times(dataset_times(ds))
         if record >= len(times) or times[record] != pd.Timestamp(expected_time):
             raise ValueError('Catalog time changed; rebuild the catalog and reload')
         dim = ds.time.dims[0] if 'time' in ds and ds.time.ndim == 1 else ds.time_offset.dims[0]

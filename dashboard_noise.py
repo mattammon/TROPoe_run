@@ -2,6 +2,7 @@
 from pathlib import Path
 import numpy as np
 import pandas as pd
+from datetime_compat import utc_times
 import xarray as xr
 import plotly.graph_objects as go
 import streamlit as st
@@ -64,7 +65,7 @@ def read_summary(signature, channel):
         noise = np.asarray(a.transpose(td, sd[0]), dtype=float)
         noise[~np.isfinite(noise) | (noise <= 0)] = np.nan
         order = np.argsort(wn)
-        return pd.DatetimeIndex(pd.to_datetime(time, utc=True)), wn[order], noise[:, order]
+        return pd.DatetimeIndex(utc_times(time)), wn[order], noise[:, order]
 
 
 def nearest_noise(summaries, target, wn, tolerance):
@@ -164,7 +165,7 @@ def render_noise(cases, index, models, source, config, tolerance, display_chart,
                'Effective mode uses obs_vector_uncertainty saved by TROPoe. They are different quantities.')
     frame = data.case_metadata(cases)
     lon, lat = config.site_coordinates[config.SITE]
-    zenith = solar_zenith(pd.DatetimeIndex(pd.to_datetime(frame.sounding_time, utc=True)), lat, lon)
+    zenith = solar_zenith(pd.DatetimeIndex(utc_times(frame.sounding_time)), lat, lon)
     frame['Day/night'] = np.where(np.isfinite(zenith), np.where(zenith < 90, 'Day', 'Night'), 'Unknown')
     selections, ranges = {}, {}
     issues = []
@@ -246,7 +247,7 @@ def render_noise(cases, index, models, source, config, tolerance, display_chart,
         root = st.text_input('AERI summary directory', str(Path(config.SUM_DIR)/config.MASTER_DATA_FOLDER), key='noise_sum_root')
         delta = st.number_input('Summary matching tolerance (seconds)', 0., 3600., 300., key='noise_sum_tolerance')
         days = set()
-        for t in pd.to_datetime(matches.matched_time, utc=True):
+        for t in utc_times(matches.matched_time):
             days.update(d.strftime('%Y%m%d') for d in pd.date_range((t-pd.Timedelta(seconds=delta)).normalize(), (t+pd.Timedelta(seconds=delta)).normalize()))
         channel = 1 if model == 'Ch1' else 2
         for path in sorted(Path(root).rglob('*')):

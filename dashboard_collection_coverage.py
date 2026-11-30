@@ -3,6 +3,7 @@ import json
 import calendar
 import numpy as np
 import pandas as pd
+from datetime_compat import utc_times
 import plotly.graph_objects as go
 import streamlit as st
 from cloud_screening import solar_zenith
@@ -11,7 +12,7 @@ from sounding_pwv import pwv_cache_path
 
 def coverage_figures(frame, lon, lat):
     frame = frame.drop_duplicates('case_id')
-    times = pd.to_datetime(frame.sounding_time, utc=True, errors='coerce')
+    times = utc_times(frame.sounding_time, errors='coerce')
     seasons = [('Winter (DJF)', [12, 1, 2], '#0072B2'),
                ('Spring (MAM)', [3, 4, 5], '#009E73'),
                ('Summer (JJA)', [6, 7, 8], '#D55E00'),

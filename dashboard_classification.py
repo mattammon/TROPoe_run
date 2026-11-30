@@ -12,6 +12,7 @@ from shared_outputs import atomic_text, shared_csv, shared_directory
 
 import numpy as np
 import pandas as pd
+from datetime_compat import utc_times
 
 CATEGORIES = ('clear_sky', 'not_clear_sky', 'uncertain')
 CLASS_COLUMNS = {'category', 'classification', 'reason', 'asi_state', 'asi_reason',
@@ -261,7 +262,7 @@ def restore_saved_catalog(path):
     rules = ClassificationRules(**settings['rules'])
     joined = read_selection_manifest(path)  # Verifies master hash and exact case membership.
     for key in ('retrieval_time', 'sounding_time'):
-        joined[key] = pd.to_datetime(joined.get(key, joined.retrieval_time), utc=True, errors='raise')
+        joined[key] = utc_times(joined.get(key, joined.retrieval_time), errors='raise')
         if joined[key].isna().any():
             raise ValueError('Saved catalog contains invalid '+key)
     joined = joined.sort_values(['sounding_time', 'case_id']).reset_index(drop=True)

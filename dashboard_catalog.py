@@ -1,6 +1,7 @@
 """Scrollable completion grid for the active clear-sky classification."""
 import numpy as np
 import pandas as pd
+from datetime_compat import utc_times
 import streamlit as st
 
 from retrieval_todo import completion_matrix
@@ -20,7 +21,7 @@ def qc_matrix(cases, index, models, tolerance, errors=None):
         records = pd.concat([records, extra], ignore_index=True)
     if records.empty or 'qc_flag' not in records:
         return result
-    records['time'] = pd.to_datetime(records.time, utc=True, errors='coerce')
+    records['time'] = utc_times(records.time, errors='coerce')
     records = records.loc[records.time.notna()].drop_duplicates(['file', 'profile_index'])
     records['qc_flag'] = pd.to_numeric(records.qc_flag, errors='coerce')
     targets = time_values(clear.retrieval_time)

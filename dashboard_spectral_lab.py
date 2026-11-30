@@ -4,6 +4,7 @@ from pathlib import Path
 
 import numpy as np
 import pandas as pd
+from datetime_compat import utc_times
 import plotly.express as px
 import plotly.graph_objects as go
 from plotly.subplots import make_subplots
@@ -137,9 +138,9 @@ def metadata_controls(cases, source, config):
     from cloud_screening import solar_zenith
     frame = data.case_metadata(cases)
     lon,lat = config.site_coordinates[config.SITE]
-    zenith = solar_zenith(pd.DatetimeIndex(pd.to_datetime(frame.sounding_time,utc=True)),lat,lon)
+    zenith = solar_zenith(pd.DatetimeIndex(utc_times(frame.sounding_time)),lat,lon)
     frame['Day/night'] = np.where(np.isfinite(zenith),np.where(zenith<90,'Day','Night'),'Unknown')
-    frame['case_minute'] = pd.to_datetime(frame.sounding_time,utc=True).dt.strftime('%Y%m%d%H%M')
+    frame['case_minute'] = utc_times(frame.sounding_time).dt.strftime('%Y%m%d%H%M')
     with st.expander('Collection filters · apply together',expanded=True):
         cols = st.columns(3)
         keep = pd.Series(True,index=frame.index)

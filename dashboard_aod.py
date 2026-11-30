@@ -4,6 +4,7 @@ import re
 
 import numpy as np
 import pandas as pd
+from datetime_compat import utc_times
 import plotly.graph_objects as go
 import streamlit as st
 import xarray as xr
@@ -15,7 +16,7 @@ from dashboard_plots import finish, colors
 
 def aod_files(root, stream, cases, half_window):
     days = set()
-    for time in pd.to_datetime(cases.sounding_time, utc=True):
+    for time in utc_times(cases.sounding_time):
         days.update(day.date() for day in pd.date_range((time-pd.Timedelta(minutes=half_window)).normalize(),
                                                       (time+pd.Timedelta(minutes=half_window)).normalize()))
     paths = sorted(Path(root).expanduser().rglob(stream+'.*'), key=lambda p: (p.parent.name != 'ALL', str(p)))
@@ -45,7 +46,7 @@ def read_aod(signature, field, use_qc):
     with xr.open_dataset(signature[0]) as ds:
         if field not in ds:
             raise ValueError('Missing AOD field '+field)
-        times = pd.to_datetime(dataset_times(ds), utc=True)
+        times = utc_times(dataset_times(ds))
         values = np.asarray(ds[field].values, dtype=float).copy()
         if values.ndim != 1 or len(values) != len(times):
             raise ValueError('AOD field must have one value per timestamp')
@@ -214,7 +215,7 @@ def render_aod(cases, index, models, loaded, default_root, stream, read_profile,
     if st.button('Download missing AOD files for all clear-sky cases'):
         from get_sgp_data import SGP_DATA
         days = set()
-        for time in pd.to_datetime(cases.sounding_time, utc=True):
+        for time in utc_times(cases.sounding_time):
             days.update(d.strftime('%Y-%m-%d') for d in pd.date_range((time-pd.Timedelta(minutes=half_window)).normalize(),
                                                                     (time+pd.Timedelta(minutes=half_window)).normalize()))
         downloader = SGP_DATA(min(days), max(days), directories={'aod': root})
