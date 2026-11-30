@@ -46,7 +46,7 @@ def profile_index(profiles):
     frame = pd.DataFrame(profiles)
     if frame.empty:
         return pd.DataFrame(columns=['file', 'time', 'status', 'model'])
-    frame['time'] = pd.to_datetime(frame.time, utc=True, errors='coerce')
+    frame['time'] = pd.to_datetime(frame.time, format='ISO8601', utc=True, errors='coerce')
     frame['model'] = ['Ch1' if int(c) == 1 else 'Ch2_B'+str(int(b)) for c, b in zip(frame.channel, frame.band)]
     return frame.loc[frame.time.notna()].sort_values(['model', 'time'])
 
@@ -59,14 +59,11 @@ def completion_matrix(cases, index, models, tolerance=60.):
     if not np.isfinite(tolerance) or not 0 <= tolerance <= MAX_COMPLETION_TOLERANCE_SECONDS:
         raise ValueError('Completion tolerance must be finite and between 0 and 600 seconds inclusive')
     clear = selected_cases(cases)
-    targets = pd.to_datetime(clear.retrieval_time, utc=True, errors='raise')
-    if targets.isna().any():
-        raise ValueError('Invalid retrieval time in clear-sky cases')
-    values = time_values(targets)
+    values = time_values(clear.retrieval_time)
     result = pd.DataFrame(False, index=pd.Index(clear.case_id, name='case_id'), columns=models)
     for model in models:
         subset = index.loc[(index.model == model) & (index.status == 'usable')]
-        times = pd.to_datetime(subset.time, utc=True, errors='coerce').dropna()
+        times = pd.to_datetime(subset.time, format='ISO8601', utc=True, errors='coerce').dropna()
         if times.empty or not len(values):
             continue
         completed = np.sort(time_values(times))

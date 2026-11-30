@@ -80,6 +80,23 @@ class TodoTests(unittest.TestCase):
                                                     self.outputs, tolerance, models=models).empty, expected)
                 self.assertEqual(pending_todo(self.queue, self.outputs).empty, expected)
 
+    def test_mixed_timestamp_precision_survives_inventory_and_live_matching(self):
+        from catalog_retrievals import create_catalog
+        from dashboard_data import read_index
+
+        models = ['Ch2_B6']
+        # The whole-second record sorts first but is outside the matching window.
+        self.output(time='2025-01-01T11:15:00', filename='tropoeOutput_Ch2_B6.20250101.111500.nc')
+        fractional = self.output(time='2025-01-01T12:15:00.125',
+                                 filename='tropoeOutput_Ch2_B6.20250101.121500.nc')
+        out, _, _ = create_catalog(self.outputs)
+        index, _ = read_index(self.outputs, catalog=out/'profiles.csv')
+        self.assertIn(str(fractional), index.file.tolist())
+        self.assertTrue(pending_retrievals(self.classified, index, [6], self.selection,
+                                           self.outputs, 600., models=models).empty)
+        _, profiles = scan(self.outputs)
+        self.assertEqual(len(profile_index(profiles)), 2)
+
     def test_scanner_skips_profile_variables_outside_clear_times(self):
         self.output()
         # Outside the clear cohort: valid timestamp but no T/q variables at all.

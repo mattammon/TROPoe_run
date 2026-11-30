@@ -122,7 +122,8 @@ def read_index(root, catalog='', target_times=None, tolerance_seconds=60.):
             errors = pd.concat([errors, df.loc[df.status != 'usable']], ignore_index=True)
     if df.empty:
         return pd.DataFrame(columns=['file', 'model', 'profile_index', 'time', 'status']), errors
-    df['time'] = pd.to_datetime(df.time, utc=True, errors='coerce')
+    # Catalog ISO timestamps may mix whole seconds and fractional seconds.
+    df['time'] = pd.to_datetime(df.time, format='ISO8601', utc=True, errors='coerce')
     df['model'] = [model_name(c, b) for c, b in zip(df.channel, df.band)]
     df = df.loc[df.status.isin(['usable', 'partial']) & df.time.notna()].copy()
     return df.sort_values(['model', 'time', 'file', 'profile_index']), errors

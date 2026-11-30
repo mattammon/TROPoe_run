@@ -24,7 +24,7 @@ CASE_FIELDS = ['case_id', 'sounding_time', 'retrieval_time', 'channel', 'band', 
 
 def time_values(values):
     """UTC nanoseconds explicitly: pandas may preserve us/ms input resolution."""
-    times = pd.DatetimeIndex(pd.to_datetime(values, utc=True, errors='raise'))
+    times = pd.DatetimeIndex(pd.to_datetime(values, format='ISO8601', utc=True, errors='raise'))
     if times.isna().any():
         raise ValueError('Invalid retrieval timestamp')
     return times.as_unit('ns').asi8
@@ -64,7 +64,7 @@ def scan(root, target_times=None, tolerance_seconds=60., models=None, paths=None
             ident = NAME.match(path.name).groupdict()
             return 'Ch1' if ident['channel'] == '1' else 'Ch2_B'+str(int(ident['band']))
         paths = [p for p in paths if model(p) in models]
-    targets = None if target_times is None else np.sort(np.array([pd.Timestamp(t).value for t in pd.to_datetime(list(target_times), utc=True)], dtype=np.int64))
+    targets = None if target_times is None else np.sort(time_values(list(target_times)))
     if targets is not None and not len(targets):
         return files, profiles
     tolerance_ns = int(tolerance_seconds*1e9)
@@ -238,7 +238,8 @@ def scan_inventory(root, out, progress=None):
         old = previous_files.get(resolved)
         stat = path.stat()
         modified = datetime.fromtimestamp(stat.st_mtime, timezone.utc).isoformat()
-        if old and int(old['size_bytes']) == stat.st_size and old['modified_utc'] == modified:
+        # Retry previously unreadable files on refresh, even if metadata is unchanged.
+        if old and old['status'] != 'unreadable' and int(old['size_bytes']) == stat.st_size and old['modified_utc'] == modified:
             unchanged.add(resolved)
         else:
             changed.append(path)
