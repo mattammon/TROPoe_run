@@ -168,6 +168,8 @@ with st.sidebar:
     if band_key in st.session_state:
         st.session_state[band_key] = [m for m in st.session_state[band_key] if m in catalog_models]
     models = st.multiselect('Bands', catalog_models, default=catalog_models, key=band_key)
+from dashboard_spectral_coverage import render_spectral_coverage
+render_spectral_coverage(group_models, models)
 from dashboard_satellite_panel import style_satellite_panel
 style_satellite_panel()
 show_satellite = st.checkbox('Show satellite imagery panel', value=False, key='show_dashboard_satellite')
