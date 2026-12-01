@@ -246,12 +246,14 @@ def render_iterations(cases, index, models, source, config, tolerance):
     row=cases.set_index('case_id').loc[case]
     try: inv,issues=archive(root);notes.extend(str(i) for i in issues)
     except Exception as exc: st.warning(str(exc));return
-    minute=pd.to_datetime(row.retrieval_time,utc=True).strftime('%Y%m%d%H%M')
+    # run.json records the requested sounding case, not the rounded output time.
+    # Match the working spectral lab; use retrieval_time only for companion selection.
+    minute=pd.to_datetime(row.sounding_time,utc=True).strftime('%Y%m%d%H%M')
     jobs={}
     with st.sidebar.expander('Debug attempts / diagnostics',expanded=False):
         for model in models:
             choices=inv.loc[inv.case_minute.eq(minute)&inv.model.eq(model)].sort_values('updated_ns',ascending=False)
-            if choices.empty: notes.append(model+': no debug archive');continue
+            if choices.empty: notes.append(model+': no debug archive for sounding '+minute+' under '+root);continue
             attempt=st.selectbox(model+' attempt',choices.attempt.tolist(),format_func=lambda p:Path(p).name,key='iter_attempt_'+model+'_'+str(case))
             try:
                 file,record=debug.companion_in_attempt(attempt,row.retrieval_time,tolerance)
@@ -263,7 +265,11 @@ def render_iterations(cases, index, models, source, config, tolerance):
                 if '09ab443' not in meta['version']:notes.append(model+': verify Akern transpose convention for '+meta['version'])
             except Exception as exc:notes.append(model+': '+str(exc))
         for note in notes:st.caption(note)
-    if not jobs: st.info('No readable iteration histories. Generate archived debug output with GROUP_TROPoe.py --debug.');return
+    if not jobs:
+        st.warning('No readable iteration histories for this case. Archive lookup uses the sounding time; details below explain what failed.')
+        for note in notes: st.write(note)
+        st.caption('Check the debug archive path and selected case. Generate output with GROUP_TROPoe.py --debug only if the archive is actually missing.')
+        return
     sounding=None
     if sonde:
         try:

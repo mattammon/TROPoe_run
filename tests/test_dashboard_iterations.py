@@ -76,9 +76,9 @@ from types import SimpleNamespace
 import dashboard_iterations as d
 import numpy as np
 root={str(tmp_path)!r}
-case=pd.DataFrame([dict(case_id='case',sounding_time=pd.Timestamp('2024-01-01T00:00Z'),retrieval_time=pd.Timestamp('2024-01-01T00:00Z'),sounding_file='missing')])
+case=pd.DataFrame([dict(case_id='case',sounding_time=pd.Timestamp('2024-01-01T00:07Z'),retrieval_time=pd.Timestamp('2024-01-01T00:00Z'),sounding_file='missing')])
 meta=lambda m:dict(z=np.array([0.,1.,2.]),Xa=np.array([20.,14.,8.,10.,7.,4.]),Xop=np.array([23.,17.,11.,13.,10.,7.]),Akernal=np.eye(6),obs_dimension=np.array([600.,601.] if m=='Ch1' else [2000.,2050.]),obs_flag=np.ones(2),obs_vector=np.arange(2,dtype=float),version='09ab443')
-d.archive=lambda root:(pd.DataFrame([dict(case_minute='202401010000',model=m,attempt=root+'/'+m,updated_ns=1) for m in ['Ch1','Ch2_B33']]),[])
+d.archive=lambda root:(pd.DataFrame([dict(case_minute='202401010007',model=m,attempt=root+'/'+m,updated_ns=1) for m in ['Ch1','Ch2_B33']]),[])
 d.debug.companion_in_attempt=lambda a,t,tol:(a+'/tropoeOutput_'+a.split('/')[-1]+'.nc',0)
 d.debug.signature=lambda p:(str(p),0,0)
 d.companion=lambda sig,record:meta(sig[0].split('/')[-2])
@@ -89,9 +89,18 @@ d.render_iterations(case,pd.DataFrame(),['Ch1','Ch2_B33'],dict(master='master.js
 '''
     app=AppTest.from_string(script,default_timeout=30).run()
     assert not app.exception
+    assert len(app.get('iframe'))==1  # sounding minute differs from rounded retrieval minute
     app.selectbox(key='iter_mode').select('Departure from prior').run()
     assert not app.exception
     app.checkbox(key='iter_diff').check().run()
     assert not app.exception
     # Different channels have no shared observation coordinates; page still renders profiles.
     assert len(app.get('iframe'))==1
+
+    # A loader failure must be visible in the main page, not hidden in the sidebar.
+    d.load_history=lambda *args: (_ for _ in ()).throw(ValueError('fixture unreadable Xn'))
+    # The embedded script reassigns load_history, so fail at its underlying reader.
+    monkeypatch.setattr(d, 'load_history_original', d.load_history)
+    app.run()
+    assert not app.exception
+    assert any('fixture unreadable Xn' in str(item.value) for item in app.main.markdown)

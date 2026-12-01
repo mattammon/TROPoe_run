@@ -29,3 +29,5 @@ Matrix colors use one symmetric range across the displayed iterations. Nonfinite
 The arrows and iteration selector update both plots locally without reloading files or rerunning Streamlit. Controls do not wrap at endpoints. Camera icons export the individual Plotly figures. Reset zoom restores the fixed axes. The embedded workspace adjusts to the available browser height and width; on extremely short windows or high browser zoom, enlarge the window or reduce zoom for readable axes. Large band legends scroll internally. Sidebar diagnostics do not push plots down the page.
 
 No retrievals, classification catalogs, or source files are modified.
+
+Archive lookup uses the sounding case minute recorded as `requested_case_time` in `run.json`, matching the spectral contribution lab. The retrieval timestamp (which may be rounded) is used only to select the companion output record within the configured tolerance. If no history loads, the main page reports the per-band lookup or reading errors.
