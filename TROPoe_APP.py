@@ -145,15 +145,16 @@ if st.session_state.get('retrieval_todo_key') != todo_key:
         st.error('Could not write the retrieval to-do manifest: '+str(exc))
         st.stop()
 todo = st.session_state.retrieval_todo
-st.caption(f"{len(cases):,} selected cases out of {len(all_cases):,} group cases. All comparisons use this group’s membership.")
-st.caption(f"Master: {source['master']} · Classification: {active['path']}")
-if loaded.get('saved_inventory'):
-    st.caption('Using inventory saved '+loaded['inventory_time']+'. Retrieval files were not rescanned. '
-               'Group case counts and the to-do list describe the active collection. '
-               'Refresh the catalog to include new or removed retrievals.')
-if loaded['catalog']:
-    st.caption('Universal retrieval catalog: '+str(Path(loaded['catalog']).parent/'summary.json'))
-    st.caption('Group summary: '+str(Path(active['path']).parent/'catalog'/'summary.json'))
+with (st.sidebar.expander('Collection details') if st.session_state.get('dashboard_view') == 'Iteration explorer' else st.container()):
+    st.caption(f"{len(cases):,} selected cases out of {len(all_cases):,} group cases. All comparisons use this group’s membership.")
+    st.caption(f"Master: {source['master']} · Classification: {active['path']}")
+    if loaded.get('saved_inventory'):
+        st.caption('Using inventory saved '+loaded['inventory_time']+'. Retrieval files were not rescanned. '
+                   'Group case counts and the to-do list describe the active collection. '
+                   'Refresh the catalog to include new or removed retrievals.')
+    if loaded['catalog']:
+        st.caption('Universal retrieval catalog: '+str(Path(loaded['catalog']).parent/'summary.json'))
+        st.caption('Group summary: '+str(Path(active['path']).parent/'catalog'/'summary.json'))
 with st.sidebar:
     st.download_button('Download active classification', Path(active['path']).read_bytes(), 'classification.csv', 'text/csv')
     st.caption(f'Retrieval to-do: {todo.case_id.nunique():,} cases · {len(todo):,} missing case–band pairs ({len(group_models)} selected bands).')
@@ -169,10 +170,12 @@ with st.sidebar:
         st.session_state[band_key] = [m for m in st.session_state[band_key] if m in catalog_models]
     models = st.multiselect('Bands', catalog_models, default=catalog_models, key=band_key)
 from dashboard_spectral_coverage import render_spectral_coverage
-render_spectral_coverage(group_models, models)
+with (st.sidebar if st.session_state.get('dashboard_view') == 'Iteration explorer' else st.container()):
+    render_spectral_coverage(group_models, models)
 from dashboard_satellite_panel import style_satellite_panel
 style_satellite_panel()
-show_satellite = st.checkbox('Show satellite imagery panel', value=False, key='show_dashboard_satellite')
+with (st.sidebar if st.session_state.get('dashboard_view') == 'Iteration explorer' else st.container()):
+    show_satellite = st.checkbox('Show satellite imagery panel', value=False, key='show_dashboard_satellite')
 if show_satellite:
     dashboard_main, satellite_side = st.columns([3, 1.4], gap='large')
     with satellite_side:
@@ -182,7 +185,7 @@ if show_satellite:
 else:
     dashboard_main = st.container()
 with dashboard_main:
-    view = st.selectbox('Plot', ['Case catalog', 'Vertical profiles', 'Band performance', 'Vertical structure lab', 'Spectral contribution lab', 'MCA', 'RMSE comparisons', 'AK-smoothed RMSE', 'Vertical errors', 'Taylor diagram',
+    view = st.selectbox('Plot', ['Case catalog', 'Vertical profiles', 'Band performance', 'Vertical structure lab', 'Spectral contribution lab', 'Iteration explorer', 'MCA', 'RMSE comparisons', 'AK-smoothed RMSE', 'Vertical errors', 'Taylor diagram',
                                 'Information content', 'DFS vs RMSE', '985 radiance scatter', 'Noise spectra', 'Aerosol / AOD', 'Cloud diagnostics'], key='dashboard_view')
     if view == 'Vertical structure lab':
         from dashboard_structure import render_structure
@@ -191,6 +194,10 @@ with dashboard_main:
     if view == 'Spectral contribution lab':
         from dashboard_spectral_lab import render_spectral_lab
         render_spectral_lab(cases, index, models, source, config, todo_tolerance, display_chart)
+        st.stop()
+    if view == 'Iteration explorer':
+        from dashboard_iterations import render_iterations
+        render_iterations(cases, index, models, source, config, todo_tolerance)
         st.stop()
     if view == 'MCA':
         from dashboard_mca import render_mca
