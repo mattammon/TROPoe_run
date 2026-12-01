@@ -182,8 +182,8 @@ def run_series(args):
         return 0
     from vip_gen import VIP
     from get_sgp_data import RetrievalInputPreparer
-    script = Path(args.tropoe_script or Path(config.RUN_DIR) / 'TROPoe.py').expanduser().resolve()
-    prior = Path(args.prior or Path(config.DATA_DIR) / 'prior.MIDLAT.nc').expanduser().resolve()
+    script = Path(args.tropoe_script or 'TROPoe.py').expanduser().resolve()
+    prior = Path(args.prior or 'prior.MIDLAT.nc').expanduser().resolve()
     if not script.is_file() or not prior.is_file():
         raise FileNotFoundError(f'Need solver {script} and prior {prior}')
     destination.parent.mkdir(parents=True, exist_ok=True)

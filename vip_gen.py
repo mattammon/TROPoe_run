@@ -126,6 +126,9 @@ class VIP:
             f.write(f'lbl_temp_dir = {self.lbl_temp_dir}\n')
             f.write('\n')
             f.write(f'recenter_prior = {self.recenter}\n')
+
+            f.write('retrieve_lcloud = 0\n')
+
             f.write(f'max_iterations = 9\n')
             f.close()
 
