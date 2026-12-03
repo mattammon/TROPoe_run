@@ -31,3 +31,5 @@ The arrows and iteration selector update both plots locally without reloading fi
 No retrievals, classification catalogs, or source files are modified.
 
 Archive lookup uses the sounding case minute recorded as `requested_case_time` in `run.json`, matching the spectral contribution lab. The retrieval timestamp (which may be rounded) is used only to select the companion output record within the configured tolerance. If no history loads, the main page reports the per-band lookup or reading errors.
+
+Use **Matrix colorbar scale** to multiply the automatic symmetric limits across all iterations (including in matrix difference mode). For example, `0.1` brings out smaller values, `2` doubles the range, and `1` restores the default. Colors saturate outside the chosen limits; hover values are unchanged.

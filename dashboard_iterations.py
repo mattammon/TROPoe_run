@@ -242,6 +242,13 @@ def render_iterations(cases, index, models, source, config, tolerance):
         other=st.selectbox('Subtract band B',models,index=min(1,len(models)-1),key='iter_other') if diff else None
         block=st.selectbox('Matrix state coordinates',['q','T','Full state'],key='iter_block')
         max_points=st.select_slider('Maximum displayed cells per axis',options=[100,200,400],value=200,key='iter_resolution')
+        color_scale=st.number_input(
+            'Matrix colorbar scale', min_value=0.000001, max_value=1000.0,
+            value=1.0, step=0.1, format='%.6f', key='iter_color_scale',
+            help='Multiplier on the automatic symmetric limits. Use 0.1 for one tenth of the range, '
+                 '2 to double it, or 1 to restore the default. Values outside the limits saturate in color; '
+                 'hover still shows the original matrix value.',
+        )
         st.caption('Xn is the state entering each iteration, not the proposed Xnp1. Previous-change uses iteration n−1 exactly. Priors and sondes use the same subtraction as the retrieved lines; dotted sonde differences are band-specific.')
     row=cases.set_index('case_id').loc[case]
     try: inv,issues=archive(root);notes.extend(str(i) for i in issues)
@@ -301,7 +308,11 @@ def render_iterations(cases, index, models, source, config, tolerance):
             mf.update_layout(xaxis=dict(visible=False),yaxis=dict(visible=False),margin=dict(l=10,r=10,t=10,b=10))
             status.append(str(exc))
         frames.append(dict(step=step,profiles=fig.to_plotly_json(),matrix=mf.to_plotly_json(),status=' · '.join(status)))
+    color_limit = (bound or 1.) * color_scale
     for frame in frames:
-        for trace in frame['matrix']['data']:trace.update(zmin=-(bound or 1.),zmax=bound or 1.)
+        for trace in frame['matrix']['data']:
+            trace.update(zmin=-color_limit, zmax=color_limit)
+        if frame['matrix']['data']:
+            frame['status'] += f' · Color limits: ±{color_limit:.5g} (×{color_scale:g})'
     st.caption('Iteration explorer · '+data.case_label(row.sounding_time)+' · '+mode+' · solid = Xn in selected view; dashed = prior; matrix colors fixed across iterations')
     components.html(workspace_html(frames,'iterations:'+str(case)+':'+mode),height=620,scrolling=False)
