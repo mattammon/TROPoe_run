@@ -77,5 +77,12 @@ def run_debug(dt_str, dt, vip, channel, band, verbose, root, prior_file):
     finally:
         metadata['finished_utc']=datetime.now(timezone.utc).isoformat()
         record()
+        # Keep the attempt private until its final metadata and output are saved.
+        # Recursive chmod skips symlinks inside the archive.
+        try:
+            subprocess.run(['chmod', '-R', '777', str(attempt)], check=True)
+        except (OSError, subprocess.CalledProcessError) as exc:
+            print(f'Warning: could not fully open debug archive permissions in {attempt}: {exc}',
+                  file=sys.stderr, flush=True)
     return attempt
 
