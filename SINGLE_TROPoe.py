@@ -40,7 +40,7 @@ def run_tropoe(dt_str,VIP_obj,channel=None,
 if __name__ == "__main__":
     import argparse
     from vip_gen import VIP
-    from get_sgp_data import SGP_DATA
+    from get_sgp_data import RetrievalInputPreparer
 
     parser = argparse.ArgumentParser()
 
@@ -63,8 +63,7 @@ if __name__ == "__main__":
     VIP_obj = VIP(clobber=clob)
 
     date = args.date
-    data_obj = SGP_DATA(date[:8],date[:8])
-    data_obj.single_data_download()
+    RetrievalInputPreparer().ensure(date, args.channel)
 
     if args.debug:
         run_tropoe(date,VIP_obj,channel=args.channel,band=args.band,

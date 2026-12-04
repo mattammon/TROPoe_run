@@ -380,14 +380,53 @@ def download_todo_inputs(path=None, *, skip_bands=None, directories=None, client
 
 
 class RetrievalInputPreparer:
-    """Validate/download each required stream-day immediately before a retrieval.
+    """Use local observations near the retrieval time before contacting ARM."""
 
-    Reuse successful checks across bands in this process. The ARM catalog is
-    queried for each uncached stream-day, so a partially present day is filled.
-    """
     def __init__(self, *, directories=None, client=None):
         self.downloader = SGP_DATA('20000101', '20000101', directories=directories, client=client)
-        self.checked = set()
+        self.queried = set()
+        self.local_times = OrderedDict()
+
+    def _has_local_input(self, stream, days, start, end):
+        directory = Path(self.downloader.directories[stream])
+        destination = directory/config.MASTER_DATA_FOLDER
+        for day in days:
+            pattern = f'{self.downloader.streams[stream]}.{day:%Y%m%d}.*'
+            # Prefer the VIP directory, then check files saved flat or in older groups.
+            paths = sorted(destination.glob(pattern))
+            paths += sorted(directory.glob(pattern))
+            paths += sorted(p for p in directory.glob(f'*/{pattern}') if p.parent != destination)
+            for path in paths:
+                if path.suffix.lower() not in ('.nc', '.cdf') or not path.is_file():
+                    continue
+                try:
+                    stamp = path.stat()
+                    signature = (path, stamp.st_mtime_ns, stamp.st_size)
+                    if signature not in self.local_times:
+                        with xr.open_dataset(path) as ds:
+                            times = dataset_times(ds).dropna().sort_values()
+                        self.local_times[signature] = times
+                        if len(self.local_times) > 128:
+                            self.local_times.popitem(last=False)
+                    times = self.local_times[signature]
+                    self.local_times.move_to_end(signature)
+                    first = times.searchsorted(start)
+                    if first == len(times) or times[first] > end:
+                        continue
+                    if path.parent != destination:
+                        destination.mkdir(parents=True, exist_ok=True)
+                        try:
+                            (destination/path.name).symlink_to(path.resolve())
+                        except FileExistsError:
+                            # A different file with the same name may be unreadable or
+                            # lack coverage. Only count this source if the VIP can see it.
+                            if (destination/path.name).resolve() != path.resolve():
+                                continue
+                    logger.info('Using local retrieval input for %s: %s', stream, destination/path.name)
+                    return True
+                except (OSError, ValueError, OverflowError) as exc:
+                    logger.warning('Cannot use local retrieval input %s: %s', path, exc)
+        return False
 
     def ensure(self, date, channel, *, exact_time=False, padding_minutes=None):
         if exact_time:
@@ -399,24 +438,37 @@ class RetrievalInputPreparer:
                         if padding_minutes is None else padding_minutes)
         if not math.isfinite(padding) or padding < 0:
             raise ValueError('RETRIEVAL_INPUT_PADDING_MINUTES must be finite and nonnegative')
-        days = pd.date_range((target-pd.Timedelta(minutes=padding)).normalize(),
-                             (target+pd.Timedelta(minutes=padding)).normalize())
-        for day in days:
-            stamp = day.strftime('%Y-%m-%d')
-            for stream in self.downloader.retrieval_streams(channels=(channel,)):
+        delta = pd.Timedelta(minutes=padding)
+        start, end = target-delta, target+delta
+        days = sorted(pd.date_range(start.normalize(), end.normalize()),
+                      key=lambda day: abs(day-target.normalize()))
+        # A file stamped the preceding UTC day may extend into the search window.
+        local_days = days + [start.normalize()-pd.Timedelta(days=1)]
+        for stream in self.downloader.retrieval_streams(channels=(channel,)):
+            if stream == 'aod':  # Dashboard diagnostic, not a TROPoe input.
+                continue
+            if self._has_local_input(stream, local_days, start, end):
+                continue
+            errors = []
+            for day in days:
+                stamp = day.strftime('%Y-%m-%d')
                 key = (stamp, stream)
-                if key in self.checked:
+                if key in self.queried:
                     continue
                 try:
                     records = self.downloader.dataset_download(
                         stream, self.downloader.directories[stream], stamp, stamp)
-                    if not records or any(r['status'] == 'unavailable' for r in records):
-                        raise RuntimeError(f'ARM inputs unavailable: {stream} {stamp}')
+                    if not any(r['status'] == 'unavailable' for r in records):
+                        self.queried.add(key)
                 except (CatalogError, OSError, ValueError, RuntimeError) as exc:
-                    if stream != 'aod':
-                        raise RuntimeError(f'Cannot prepare retrieval inputs for {stream} {stamp}: {exc}') from exc
-                    logger.warning('Optional AOD unavailable for %s: %s', stamp, exc)
-                self.checked.add(key)
+                    errors.append(f'{stamp}: {exc}')
+                    continue
+                if self._has_local_input(stream, local_days, start, end):
+                    break
+            else:
+                detail = '; '.join(errors)
+                raise RuntimeError(f'No usable retrieval input for {stream} near {target} UTC '
+                                   f'(±{padding:g} minutes)' + (f': {detail}' if detail else ''))
 
 
 def main():
