@@ -56,18 +56,23 @@ def profile_plot(case, models, profiles, observations, variable, layer):
     return finish(fig, 'Vertical profiles', f'{name} ({unit})', 'Height AGL (km)')
 
 
-def skewed_profile_pair(case, models, profiles, observations, layer):
+def skewed_profile_pair(case, models, profiles, observations, layer, archived=None):
     """Height-based skewed axes; hover retains untransformed physical values."""
     bottom, top = layer
     if top <= bottom:
         raise ValueError('Layer top must exceed bottom')
     fig = make_subplots(rows=1, cols=2, shared_yaxes=True, horizontal_spacing=.10,
                         subplot_titles=[VARIABLES[v][0] for v in ('T', 'q')])
+    series = [('Radiosonde', observations.get(case), '#111111', 'dash', 2.5)]
+    series.extend((model, profiles.get((case, model)), band_color(model), 'solid', 2)
+                  for model in models)
+    if archived is not None:
+        model, profile = archived
+        series.append((model+' · debug solution', profile, band_color(model), 'dashdot', 3))
     seen = set()
     for col, variable in enumerate(('T', 'q'), 1):
         entries = []
-        for model in ['Radiosonde']+models:
-            profile = observations.get(case) if model == 'Radiosonde' else profiles.get((case, model))
+        for model, profile, color, dash, width in series:
             if profile is None or variable not in profile:
                 continue
             z = np.asarray(profile['z'], float)
@@ -76,8 +81,8 @@ def skewed_profile_pair(case, models, profiles, observations, layer):
             z, values = z[inside], values[inside]
             if not np.isfinite(values).any():
                 continue
-            entries.append((model, z, values))
-        values = np.concatenate([x[np.isfinite(x)] for _, _, x in entries]) if entries else np.array([0., 1.])
+            entries.append((model, z, values, color, dash, width))
+        values = np.concatenate([raw[np.isfinite(raw)] for _, _, raw, *_ in entries]) if entries else np.array([0., 1.])
         low, high = float(values.min()), float(values.max())
         span = max(high-low, 1.)
         low, high = low-.08*span, high+.08*span
@@ -87,13 +92,11 @@ def skewed_profile_pair(case, models, profiles, observations, layer):
         for tick in ticks:
             fig.add_trace(go.Scatter(x=[tick, tick+shift], y=[bottom, top], mode='lines',
                 line=dict(color='#D8DFE8', width=1), showlegend=False, hoverinfo='skip'), row=1, col=col)
-        for model, z, raw in entries:
+        for model, z, raw, color, dash, width in entries:
             x = raw + shift*(z-bottom)/(top-bottom)
             fig.add_trace(go.Scatter(x=x, y=z, mode='lines', name=model, legendgroup=model,
                 showlegend=model not in seen, connectgaps=False,
-                line=dict(color='#111111' if model == 'Radiosonde' else colors(models)[model],
-                          width=2.5 if model == 'Radiosonde' else 2,
-                          dash='dash' if model == 'Radiosonde' else 'solid'),
+                line=dict(color=color, width=width, dash=dash),
                 customdata=raw,
                 hovertemplate=VARIABLES[variable][0]+': %{customdata:.3f} '+VARIABLES[variable][1]+
                               '<br>Height: %{y:.3f} km AGL<extra>%{fullData.name}</extra>'), row=1, col=col)

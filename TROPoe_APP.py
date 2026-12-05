@@ -432,9 +432,12 @@ with dashboard_main:
                             key='dashboard_profile_case', on_change=select_profile_case)
         row = selected.set_index('case_id').loc[case]
         st.caption(f"{case_labels[case]} · {row.category} · ASI: {row.asi_state} · radiance: {row.radiance_state}")
+        from dashboard_debug_profiles import select_debug_profile
+        archived = select_debug_profile(case, row, config, tolerance, read_profile,
+                                        information_source, no_model)
         profile_panel, skew_panel = st.columns([2, 1])
         with profile_panel:
-            display_chart(plots.skewed_profile_pair(case, models, profiles, observations, (bottom, top)), 'profiles_both')
+            display_chart(plots.skewed_profile_pair(case, models, profiles, observations, (bottom, top), archived=archived), 'profiles_both')
         with skew_panel:
             from dashboard_band_performance import render_profile_skew
             render_profile_skew(case, load_models, profiles, row, source, display_chart)

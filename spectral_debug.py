@@ -113,17 +113,17 @@ def read_companion(file_signature, record):
     return values
 
 
-def companion_in_attempt(attempt, target, tolerance=60.):
+def companion_in_attempt(attempt, target, tolerance=60., *, with_time=False):
     """Only the archived output from this attempt can supply automatic metadata."""
     found = []
     for path in sorted((Path(attempt)/'output').glob('*.nc')):
         with xr.open_dataset(path) as ds:
             times = pd.to_datetime(ds.time.values, utc=True)
             delta = np.abs((times-pd.to_datetime(target, utc=True)).total_seconds())
-            found.extend((str(path), int(i)) for i in np.flatnonzero(delta <= tolerance))
+            found.extend((str(path), int(i), times[i]) for i in np.flatnonzero(delta <= tolerance))
     if len(found) != 1:
         raise ValueError(f'Expected exactly one archived output record near the case time; found {len(found)}. Use explicit companion selection for a failed/legacy attempt.')
-    return found[0]
+    return found[0] if with_time else found[0][:2]
 
 
 def relative_error(actual, expected):
