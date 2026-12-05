@@ -86,7 +86,7 @@ class VIP:
             f.write('irs_min_noise_flag = 1\n')
             f.write(f'irs_min_noise_wnum = {self.min_noise_wnum}     # Wavenumber array [cm-1] for the minimum noise spectrum\n')
             f.write(f'irs_min_noise_spec = {self.min_noise_spec}     # Noise array [RU] for the minimum noise spectrum\n')
-            #f.write('irs_noise_inflation = 1.5\n')
+            #f.write('irs_noise_inflation = 2\n')
             f.write('\n')
             f.write(f'cbh_type = {self.cbh_type}                # Specifies the type of CBH data to read\n')
             f.write(f'cbh_path = {DATA_DIR}/dlfp       # Path to the CBH data\n')
