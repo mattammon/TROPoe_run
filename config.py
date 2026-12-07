@@ -51,6 +51,12 @@ AOD_DATASTREAM = 'sgpcsphotaodfiltqav3C1.a1'
 RETRIEVAL_DIR = f'{DATA_DIR}/tropoe/{SITE}'
 # One inventory across all groups, including existing group subdirectories.
 UNIVERSAL_RETRIEVAL_DIR = RETRIEVAL_DIR
+# Optional archived output roots prefilled on the dashboard's Retrieval versions page.
+# Use one directory per configuration, preferably beside the active retrieval root.
+RETRIEVAL_VERSION_DIRS = {
+    # 'Original Jacobian': '/data/tropoe_versions/original',
+    # 'Fixed gamma': '/data/tropoe_versions/fixed_gamma',
+}
 SHARED_RETRIEVAL_OUTPUT_DIR = f'{UNIVERSAL_RETRIEVAL_DIR}/shared'
 # Daily time series are deliberately outside the sounding-case catalog tree.
 TIMESERIES_RETRIEVAL_DIR = f'{DATA_DIR}/tropoe_timeseries/{SITE}'

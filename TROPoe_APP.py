@@ -185,8 +185,13 @@ if show_satellite:
 else:
     dashboard_main = st.container()
 with dashboard_main:
-    view = st.selectbox('Plot', ['Case catalog', 'Vertical profiles', 'Band performance', 'Vertical structure lab', 'Spectral contribution lab', 'Channel-2 band selection', 'Iteration explorer', 'MCA', 'RMSE comparisons', 'AK-smoothed RMSE', 'Vertical errors', 'Taylor diagram',
+    view = st.selectbox('Plot', ['Case catalog', 'Vertical profiles', 'Retrieval versions', 'Band performance', 'Vertical structure lab', 'Spectral contribution lab', 'Channel-2 band selection', 'Iteration explorer', 'MCA', 'RMSE comparisons', 'AK-smoothed RMSE', 'Vertical errors', 'Taylor diagram',
                                 'Information content', 'DFS vs RMSE', '985 radiance scatter', 'Noise spectra', 'Aerosol / AOD', 'Cloud diagnostics'], key='dashboard_view')
+    if view == 'Retrieval versions':
+        from dashboard_versions import render_versions
+        render_versions(cases, models, source, config, todo_tolerance, read_profile, read_observation,
+                        display_chart, download_table)
+        st.stop()
     if view == 'Vertical structure lab':
         from dashboard_structure import render_structure
         render_structure(cases, index, models, source, todo_tolerance, display_chart)
