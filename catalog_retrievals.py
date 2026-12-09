@@ -7,6 +7,9 @@ import json
 import logging
 from pathlib import Path
 import re
+import signal
+import subprocess
+import sys
 from datetime import datetime, timezone
 
 import numpy as np
@@ -53,6 +56,95 @@ def profile_qc_flag(ds, time_dim, i):
         return ''
 
 
+def _file_row(path):
+    ident = NAME.match(path.name).groupdict()
+    return dict(file=str(path.resolve()), channel=int(ident['channel']), band=ident['band'] or '',
+                status='unreadable', n_profiles=0, n_usable=0, size_bytes=0, modified_utc='', error='')
+
+
+def _scan_one(path, targets, tolerance_ns):
+    profiles = []
+    row = _file_row(path)
+    try:
+        stat = path.stat()
+        row.update(size_bytes=stat.st_size, modified_utc=datetime.fromtimestamp(stat.st_mtime, timezone.utc).isoformat())
+        with xr.open_dataset(path) as ds:
+            times = dataset_times(ds)
+            row['n_profiles'] = len(times)
+            selected_indices = list(range(len(times)))
+            if targets is not None:
+                selected_indices = []
+                for i, timestamp in enumerate(times):
+                    if pd.isna(timestamp):
+                        continue
+                    value = pd.Timestamp(timestamp).value
+                    pos = np.searchsorted(targets, value-tolerance_ns)
+                    if pos < len(targets) and targets[pos] <= value+tolerance_ns:
+                        selected_indices.append(i)
+            if not selected_indices:
+                row['status'] = 'outside_selection' if len(times) else 'empty'
+                return row, profiles
+            # Require an unambiguous time axis. Only read one profile at a time.
+            time_dim = ds['time'].dims[0] if 'time' in ds and ds['time'].ndim == 1 else ds['time_offset'].dims[0]
+            for i in selected_indices:
+                t = times[i]
+                pr = dict(file=row['file'], channel=row['channel'], band=row['band'], profile_index=i,
+                          time='' if pd.isna(t) else pd.Timestamp(t).isoformat(), status='invalid',
+                          n_levels=0, n_finite_pairs=0, qc_flag=profile_qc_flag(ds, time_dim, i), error='')
+                try:
+                    arrays = []
+                    for name in ('temperature', 'waterVapor', 'height'):
+                        da = ds[name]
+                        if name != 'height' and time_dim not in da.dims:
+                            raise ValueError(name+' lacks the time dimension')
+                        if time_dim in da.dims:
+                            da = da.isel({time_dim: i})
+                        a = np.asarray(da.values, dtype=float)
+                        if a.ndim != 1:
+                            raise ValueError(name+' must be a vertical profile')
+                        arrays.append(a)
+                    temp, vapor, height = arrays
+                    if not (temp.shape == vapor.shape == height.shape):
+                        raise ValueError('T/q/height shapes differ')
+                    pr['n_levels'] = len(height)
+                    pr['n_finite_pairs'] = int((np.isfinite(temp) & np.isfinite(vapor) & np.isfinite(height)).sum())
+                    if pd.isna(t) or len(height) < 2:
+                        raise ValueError('Missing time or fewer than two levels')
+                    if not np.all(np.isfinite(height)) or not np.all(np.diff(height) > 0):
+                        raise ValueError('Invalid or non-increasing height grid')
+                    if pr['n_finite_pairs'] == len(height):
+                        pr['status'] = 'usable'
+                        row['n_usable'] += 1
+                    else:
+                        pr['status'] = 'partial'
+                        pr['error'] = 'Missing/nonfinite T or q values'
+                except Exception as exc:
+                    pr['error'] = '%s: %s' % (type(exc).__name__, exc)
+                profiles.append(pr)
+            row['status'] = ('empty' if not len(times) else 'usable' if row['n_usable'] == len(selected_indices)
+                             else 'partial' if row['n_usable'] else 'no_usable_profiles')
+    except Exception as exc:
+        row['error'] = '%s: %s' % (type(exc).__name__, exc)
+        row['status'] = 'unreadable'
+        row['n_usable'] = 0
+        profiles.clear()
+    return row, profiles
+
+
+def _scan_worker():
+    """Run native NetCDF reads outside the catalog/dashboard process."""
+    if sys.platform != 'win32':
+        import resource
+        _, hard = resource.getrlimit(resource.RLIMIT_CORE)
+        resource.setrlimit(resource.RLIMIT_CORE, (0, hard))
+    target_list, tolerance_ns = json.loads(sys.stdin.readline())
+    targets = None if target_list is None else np.asarray(target_list, dtype=np.int64)
+    print('ready', flush=True)
+    for line in sys.stdin:
+        path = Path(json.loads(line))
+        print(json.dumps(_scan_one(path, targets, tolerance_ns)), flush=True)
+
+
 def scan(root, target_times=None, tolerance_seconds=60., models=None, paths=None, progress=None):
     files, profiles = [], []
     paths = sorted(p for p in (root.rglob('*') if paths is None else paths)
@@ -69,76 +161,72 @@ def scan(root, target_times=None, tolerance_seconds=60., models=None, paths=None
     LOG.info('Scanning %d retrieval files under %s', len(paths), root)
     if progress:
         progress(f'Scanning {len(paths):,} retrieval files…')
-    for number, path in enumerate(paths, 1):
-        if progress and (number == 1 or number % 25 == 0 or number == len(paths)):
-            progress(f'Validating retrieval file {number:,}/{len(paths):,}: {path.name}')
-        ident = NAME.match(path.name).groupdict()
-        row = dict(file=str(path.resolve()), channel=int(ident['channel']), band=ident['band'] or '',
-                   status='unreadable', n_profiles=0, n_usable=0, size_bytes=0, modified_utc='', error='')
-        LOG.info('[%d/%d] %s', number, len(paths), path)
+    worker = None
+
+    def stop_worker():
+        nonlocal worker
+        if worker is None:
+            return
         try:
-            stat = path.stat()
-            row.update(size_bytes=stat.st_size, modified_utc=datetime.fromtimestamp(stat.st_mtime, timezone.utc).isoformat())
-            with xr.open_dataset(path) as ds:
-                times = dataset_times(ds)
-                row['n_profiles'] = len(times)
-                selected_indices = list(range(len(times)))
-                if targets is not None:
-                    selected_indices = []
-                    for i, timestamp in enumerate(times):
-                        if pd.isna(timestamp):
-                            continue
-                        value = pd.Timestamp(timestamp).value
-                        pos = np.searchsorted(targets, value-tolerance_ns)
-                        if pos < len(targets) and targets[pos] <= value+tolerance_ns:
-                            selected_indices.append(i)
-                if not selected_indices:
-                    row['status'] = 'outside_selection' if len(times) else 'empty'
-                    files.append(row)
-                    continue
-                # Require an unambiguous time axis. Only read one profile at a time.
-                time_dim = ds['time'].dims[0] if 'time' in ds and ds['time'].ndim == 1 else ds['time_offset'].dims[0]
-                for i in selected_indices:
-                    t = times[i]
-                    pr = dict(file=row['file'], channel=row['channel'], band=row['band'], profile_index=i,
-                              time='' if pd.isna(t) else pd.Timestamp(t).isoformat(), status='invalid',
-                              n_levels=0, n_finite_pairs=0, qc_flag=profile_qc_flag(ds, time_dim, i), error='')
-                    try:
-                        arrays = []
-                        for name in ('temperature', 'waterVapor', 'height'):
-                            da = ds[name]
-                            if name != 'height' and time_dim not in da.dims:
-                                raise ValueError(name+' lacks the time dimension')
-                            if time_dim in da.dims:
-                                da = da.isel({time_dim: i})
-                            a = np.asarray(da.values, dtype=float)
-                            if a.ndim != 1:
-                                raise ValueError(name+' must be a vertical profile')
-                            arrays.append(a)
-                        temp, vapor, height = arrays
-                        if not (temp.shape == vapor.shape == height.shape):
-                            raise ValueError('T/q/height shapes differ')
-                        pr['n_levels'] = len(height)
-                        pr['n_finite_pairs'] = int((np.isfinite(temp) & np.isfinite(vapor) & np.isfinite(height)).sum())
-                        if pd.isna(t) or len(height) < 2:
-                            raise ValueError('Missing time or fewer than two levels')
-                        if not np.all(np.isfinite(height)) or not np.all(np.diff(height) > 0):
-                            raise ValueError('Invalid or non-increasing height grid')
-                        if pr['n_finite_pairs'] == len(height):
-                            pr['status'] = 'usable'
-                            row['n_usable'] += 1
-                        else:
-                            pr['status'] = 'partial'
-                            pr['error'] = 'Missing/nonfinite T or q values'
-                    except Exception as exc:
-                        pr['error'] = '%s: %s' % (type(exc).__name__, exc)
-                    profiles.append(pr)
-                row['status'] = ('empty' if not len(times) else 'usable' if row['n_usable'] == len(selected_indices)
-                                 else 'partial' if row['n_usable'] else 'no_usable_profiles')
-        except Exception as exc:
-            row['error'] = '%s: %s' % (type(exc).__name__, exc)
-            LOG.warning('%s: %s', path, row['error'])
-        files.append(row)
+            if worker.poll() is None:
+                worker.terminate()
+                try:
+                    worker.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    worker.kill()
+                    worker.wait()
+        finally:
+            try:
+                worker.stdin.close()
+            except BrokenPipeError:
+                pass
+            worker.stdout.close()
+            worker = None
+
+    try:
+        for number, path in enumerate(paths, 1):
+            if progress and (number == 1 or number % 25 == 0 or number == len(paths)):
+                progress(f'Validating retrieval file {number:,}/{len(paths):,}: {path.name}')
+            if worker is None:
+                worker = subprocess.Popen(
+                    [sys.executable, '-u', '-c', 'from catalog_retrievals import _scan_worker; _scan_worker()'],
+                    cwd=Path(__file__).resolve().parent, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                    text=True, encoding='utf-8')
+                init = (None if targets is None else targets.tolist(), tolerance_ns)
+                try:
+                    worker.stdin.write(json.dumps(init)+'\n')
+                    worker.stdin.flush()
+                    ready = worker.stdout.readline().strip()
+                except BrokenPipeError:
+                    ready = ''
+                if ready != 'ready':
+                    raise RuntimeError('NetCDF scan worker could not start; check Python and NetCDF dependencies')
+            LOG.info('[%d/%d] %s', number, len(paths), path)
+            try:
+                worker.stdin.write(json.dumps(str(path.absolute()))+'\n')
+                worker.stdin.flush()
+                response = worker.stdout.readline()
+            except BrokenPipeError:
+                response = ''
+            if response:
+                row, found = json.loads(response)
+                profiles.extend(found)
+                if row['status'] == 'unreadable':
+                    # Give the next file a fresh reader after a native library error.
+                    stop_worker()
+            else:
+                code = worker.wait(timeout=5)
+                row = _file_row(path)
+                reason = signal.Signals(-code).name if code < 0 else f'exit code {code}'
+                row['error'] = f'NetCDF scan worker stopped while reading file ({reason})'
+                stop_worker()
+            if row['error']:
+                LOG.warning('%s: %s', path, row['error'])
+                if progress and row['status'] == 'unreadable':
+                    progress(f'Could not read {path.name}; continuing scan ({row["error"]})')
+            files.append(row)
+    finally:
+        stop_worker()
     return files, profiles
 
 
