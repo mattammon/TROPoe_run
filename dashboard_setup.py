@@ -274,6 +274,29 @@ def review_plot(preview, rules, image_root, store, key='classification', on_revi
                 st.rerun()
 
 
+def start_collection_draft(source, active, *, as_new=False):
+    """Seed a collection draft from saved membership, bands, and rules."""
+    from case_collections import read_bands
+    from retrieval_todo import expected_models
+    import config
+
+    bands = read_bands(active['path'], expected_models(config.RETRIEVAL_TODO_BANDS))
+    state = st.session_state
+    state.new_group_models = bands
+    state.cloud_draft_rules = active['rules']
+    state.collection_mode = True
+    state.collection_name = active['name'] + ' expanded' if as_new else active['name']
+    state['collection_draft:'+source['master']] = active['cases'].case_id.tolist()
+    state.pop('collection_edit_target', None)
+    if as_new:
+        state.collection_expansion_source = active['name']
+    else:
+        state.collection_edit_target = active['path']
+        state.pop('collection_expansion_source', None)
+    for key in ('collection_save_copy', 'classification_pending_collection_cases'):
+        state.pop(key, None)
+
+
 def classification_gate(default_manifest, default_root, default_sonde, default_images, default_output):
     """Return a frozen classified dataset only after its compact manifest is saved."""
     with st.sidebar:
@@ -314,20 +337,28 @@ def classification_gate(default_manifest, default_root, default_sonde, default_i
                     else:
                         st.success('Deleted '+selection['name'])
                         st.rerun()
-            if st.button('Open selected catalog in dashboard', type='primary'):
+            open_catalog = st.button('Open selected catalog in dashboard', type='primary')
+            expand_collection = Path(chosen).name == 'collection.csv' and st.button(
+                'Start a new collection from this one',
+                help='Copy these cases and bands into a new draft. Saving creates a separate collection.')
+            if open_catalog or expand_collection:
                 try:
                     restored, active, updated = restore_saved_catalog(chosen)
                     restored.update(root=str(Path(root).expanduser().resolve()), catalog='',
                                     sonde_root=str(Path(sonde).expanduser()) if sonde else '',
                                     image_root=str(Path(image_root).expanduser()))
+                    if expand_collection:
+                        start_collection_draft(restored, active, as_new=True)
+                        st.session_state.pop('cloud_active', None)
+                    else:
+                        st.session_state.cloud_active = active
+                        st.session_state.cloud_draft_rules = active['rules']
                     st.session_state.cloud_loaded = restored
-                    st.session_state.cloud_active = active
-                    st.session_state.cloud_draft_rules = active['rules']
                     st.session_state.dashboard_view = 'Case catalog'
                     for key in ('loaded_source', 'retrieval_todo_key', 'class_window', 'class_asi', 'class_rad',
                                 'class_zenith', 'class_total', 'class_mean', 'class_std', 'class_combine'):
                         st.session_state.pop(key, None)
-                    if updated:
+                    if updated and open_catalog:
                         st.session_state.catalog_open_notice = 'Newer manual reviews were applied and an updated classification catalog was saved using the selected thresholds.'
                 except Exception as exc:
                     st.error('Could not open the saved classification: '+str(exc))
@@ -351,6 +382,7 @@ def classification_gate(default_manifest, default_root, default_sonde, default_i
                 output=str(store.root))
             st.session_state.pop('cloud_active', None)
             st.session_state.pop('collection_edit_target', None)
+            st.session_state.pop('collection_expansion_source', None)
             st.session_state.pop('loaded_source', None)
         except Exception as exc:
             st.error('Could not load master: '+str(exc))
@@ -378,17 +410,17 @@ def classification_gate(default_manifest, default_root, default_sonde, default_i
                 st.error('Cleanup preview failed; no files removed: '+str(exc))
         active = st.session_state.get('cloud_active')
         if active and st.button('Review images / change classification thresholds'):
-            from case_collections import read_bands
-            from retrieval_todo import expected_models
-            import config
-            st.session_state.new_group_models = read_bands(active['path'], expected_models(config.RETRIEVAL_TODO_BANDS))
-            st.session_state.cloud_draft_rules = active['rules']
-            st.session_state.collection_mode = active.get('kind') == 'manual_collection'
-            st.session_state.pop('collection_edit_target', None)
-            if st.session_state.collection_mode:
-                st.session_state.collection_edit_target = active['path']
-                st.session_state.collection_name = active.get('name', '')
-                st.session_state['collection_draft:'+loaded['master']] = active['cases'].case_id.tolist()
+            if active.get('kind') == 'manual_collection':
+                start_collection_draft(loaded, active)
+            else:
+                from case_collections import read_bands
+                from retrieval_todo import expected_models
+                import config
+                st.session_state.new_group_models = read_bands(active['path'], expected_models(config.RETRIEVAL_TODO_BANDS))
+                st.session_state.cloud_draft_rules = active['rules']
+                st.session_state.collection_mode = False
+                st.session_state.pop('collection_edit_target', None)
+                st.session_state.pop('collection_expansion_source', None)
             st.session_state.pop('cloud_active', None)
             st.rerun()
         if active and st.button('Choose another saved classification'):
@@ -414,6 +446,8 @@ def classification_gate(default_manifest, default_root, default_sonde, default_i
         save_copy = st.checkbox('Save as a new collection instead', value=False, key='collection_save_copy') if edit_target else False
         if edit_target and not save_copy:
             st.caption('Updating existing collection: '+str(edit_target))
+        elif st.session_state.get('collection_expansion_source'):
+            st.caption('Starting from '+st.session_state.collection_expansion_source+'. Saving creates a separate collection.')
 
     st.subheader('Classify all available cases')
     st.caption('Choose limits, inspect satellite images, and then apply. Changing a threshold updates the preview; Apply saves a new classification snapshot and opens the dashboard.')
@@ -469,6 +503,7 @@ def classification_gate(default_manifest, default_root, default_sonde, default_i
                 path = save_collection(loaded['master'], loaded['cases'], chosen, collection_name, rules, loaded['output'], group_models,
                                        existing=edit_target if edit_target and not save_copy else None)
                 _, active, _ = restore_collection(path)
+                st.session_state.pop('collection_expansion_source', None)
                 st.session_state.cloud_active = active
                 st.session_state.pop('loaded_source', None)
                 st.session_state.pop('retrieval_todo_key', None)
