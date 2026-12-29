@@ -183,6 +183,8 @@ def plot_filter_controls(preview, source, key):
             options = ['Clear sky', 'Not clear sky', 'Uncertain', 'Disabled', 'Unknown']
             asi = st.multiselect('ASI classifications', options, default=options, key=key+'_asi_filter',
                                 help='ASI state from the current window and ASI thresholds. Disabled means ASI is not enabled for classification.')
+        manual_only = st.checkbox('Show only manually classified cases', key=key+'_manual_only',
+                                  help='Show cases with a saved manual classification, regardless of category.')
         limits = None
         missing = False
         if st.checkbox('Filter by observed PWV', key=key+'_pwv_enabled'):
@@ -196,6 +198,9 @@ def plot_filter_controls(preview, source, key):
                 return preview.iloc[:0].copy()
             limits = (lower, upper)
         filtered = data.filter_radiance_cases(preview, seasons, hours, asi, limits, missing)
+        if manual_only:
+            filtered = (filtered.loc[filtered.classification_source.eq('manual')]
+                        if 'classification_source' in filtered else filtered.iloc[:0])
         st.caption(f'{len(filtered):,} / {len(preview):,} cases match the plot filters.')
         return filtered
 
