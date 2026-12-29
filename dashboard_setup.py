@@ -216,9 +216,17 @@ def review_plot(preview, rules, image_root, store, key='classification', on_revi
                                                   'ASI classification', 'Radiance classification', 'Year'], key=key+'_group')
         fields = [f'radiance_{rules.window}_radiance_{part}' for part in ('mean', 'std')]
         if all(f in preview for f in fields):
-            figure, plotted = plots.radiance_plot(preview, rules.window, grouping,
+            manual_grouping = grouping == 'Classification' and st.session_state.get(key+'_manual_only', False)
+            plot_cases = preview
+            if manual_grouping and 'manual_category' in preview:
+                # Older saved snapshots may only retain the effective category.
+                manual = preview.manual_category
+                plot_cases = preview.assign(category=manual.where(manual.notna() & manual.ne(''), preview.category))
+            figure, plotted = plots.radiance_plot(plot_cases, rules.window, grouping,
                                                   rules.radiance_mean_max, rules.radiance_std_max,
                                                   rules.use_radiance, rules.use_radiance)
+            if manual_grouping:
+                figure.update_layout(legend_title_text='Manual classification')
             # Append stable case IDs for selection; hover remains a readable date.
             for trace in figure.data:
                 trace_ids = plotted.loc[plotted[grouping] == trace.name, 'case_id'].tolist()

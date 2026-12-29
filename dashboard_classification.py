@@ -97,12 +97,14 @@ def classify(frame, rules, overrides=None):
     result['automatic_category'] = np.select([clear, cloudy], ['clear_sky', 'not_clear_sky'], default='uncertain')
     result['category'] = result.automatic_category
     result['classification_source'] = 'thresholds'
+    result['manual_category'] = ''
     for case, decision in (overrides or {}).items():
         category = decision['category'] if isinstance(decision, dict) else decision
         if category not in CATEGORIES:
             raise ValueError('Invalid stored manual category: '+str(category))
         hit = result.case_id == case
         result.loc[hit, 'category'] = category
+        result.loc[hit, 'manual_category'] = category
         result.loc[hit, 'classification_source'] = 'manual'
     return result
 
